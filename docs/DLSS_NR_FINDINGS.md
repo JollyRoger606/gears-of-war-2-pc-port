@@ -52,6 +52,27 @@ detail in the upscaler's output.
 | Needs from the process | The snippet loads NGX core itself ("Loaded NGXCore from path") and creates its GPU resources through NvAPI. So it still needs the NVIDIA driver's NGX runtime on the machine |
 | Caller check | **Every exported entry point** (`Init_Ext`, `CreateFeature`, `EvaluateFeature`, `GetFeatureRequirements`, `GetScratchBufferSize`) finds the module that contains the *return address* of the call, reads that module's file path, and fails with "Not called from NGX runtime" unless the path contains the text `nvngx.dll`. The caller here is `rexgpu-xenos.dll`, so a direct call from the port fails with error `0xbad00002` |
 
+## Probe result (run by the user on 2026-10-18, RTX 5080)
+
+A small program using only the public NGX API, with the folder holding the library on the NGX
+search path, got these results from NVIDIA's own runtime (no stand-in module, nothing bypassed):
+
+| Call | Result |
+|---|---|
+| `Init_with_ProjectID` | success; the driver's NGX core loaded and logged that the `dlssnr` feature is known to it |
+| NGX log | `feature dlssnr snippet: <local folder>/nvngx_dlssnr.dll version: 310.8.0` |
+| `GetFeatureRequirements(feature 18)` | success, `FeatureSupported=0x0` (supported), `MinHWArchitecture=0x1B0` |
+| `CreateFeature(feature 18)` at 2560x1440 | success |
+| `ReleaseFeature`, `Shutdown1` | success |
+
+So the official route works on this driver: the NGX core calls the library itself, which satisfies
+the caller check below. **No stand-in module is needed**, and the workaround is not to be written.
+(Super Resolution reported unavailable in the probe only because `nvngx_dlss.dll` was not on its
+search path; the port ships that file beside the exe.)
+
+Not yet done: evaluating the feature on a real frame, which needs the integration in
+`gow2_upscale.cpp`/`gow2_dlss.cpp` (a second NGX stage after Super Resolution).
+
 ## What that means
 
 - The interface is small and matches data the port already produces (colour, motion vectors, depth).
