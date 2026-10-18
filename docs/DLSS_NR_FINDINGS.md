@@ -1,6 +1,6 @@
 # DLSS 5 (DLSS NR) in this port: static findings
 
-Branch: `dlss-nr-experiment`. Status: **analysis only (Ghidra decompilation), nothing integrated, the library has not been run.**
+Branch: `dlss-nr-experiment`. Status: **experimental integration works behind `gow2_nr` (off by default); this branch is local only.**
 Date: 2026-10-18.
 
 The library is **not** in this repository and must never be: it is an NVIDIA pre-release build
@@ -70,8 +70,34 @@ the caller check below. **No stand-in module is needed**, and the workaround is 
 (Super Resolution reported unavailable in the probe only because `nvngx_dlss.dll` was not on its
 search path; the port ships that file beside the exe.)
 
-Not yet done: evaluating the feature on a real frame, which needs the integration in
-`gow2_upscale.cpp`/`gow2_dlss.cpp` (a second NGX stage after Super Resolution).
+Evaluation on a real frame was done afterwards (see Integration below).
+
+## Integration (SDK patch 0019, experimental, this branch only)
+
+`gow2_nr=true` (default off, with `gow2_upscaler=dlss`) adds a second NGX stage after Super
+Resolution: colour = the upscaled image, plus the game's depth and motion vectors, output copied
+back so the rest of the pipeline is unchanged. Strength settings: `gow2_nr_intensity`, `_tone`,
+`_structure`, `_skin`, `_automask`. If creating or evaluating the feature fails it logs the error
+and switches itself off for the session.
+
+Results on the RTX 5080, chapter 2, `resolution_scale = 2` (render 2560x1408, output 2618x1440,
+DLSS in DLAA mode), vsync on, `hospital_walk`, 3 runs each:
+
+| | GPU time avg / p99 | Frame time p99 | Hitches per minute |
+|---|---|---|---|
+| DLSS (DLAA) only | 7.3 / 12.0 ms | 19.1 ms | 0 |
+| DLSS + NR | **14.0 / 18.2 ms** | 20.2 ms | 1 |
+
+- NR costs about **6.8 ms of GPU time per frame** at this size. That still fits 16.7 ms (60 fps),
+  with about 2.7 ms to spare on average, and the worst frames sit near the limit. It does not fit
+  a 144 fps budget (6.9 ms).
+- The log shows `DLSS NR: feature created 2618x1440` and no evaluate errors.
+- Picture: in two captures of the same scene (not pixel-aligned: the camera is mid-move) the
+  character's face and armour look sharper and more defined with NR on, and the picture is about
+  3 % brighter on average. I did not judge it further. It is a look change, not a fidelity fix.
+- The default strengths (1.0, automask on) are guesses: the library has no documented ranges.
+- To use it locally the library has to sit beside the exe (`outuildelease`, which is
+  git-ignored). It must never be added to the repository or a release.
 
 ## What that means
 

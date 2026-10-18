@@ -1,0 +1,248 @@
+diff --git a/include/rex/graphics/d3d12/gow2_dlss.h b/include/rex/graphics/d3d12/gow2_dlss.h
+index 79c2c7b..902f3c5 100644
+--- a/include/rex/graphics/d3d12/gow2_dlss.h
++++ b/include/rex/graphics/d3d12/gow2_dlss.h
+@@ -20,6 +20,22 @@ struct DlssEval {
+   float frame_ms = 16.7f;
+ };
+ 
++// DLSS NR (feature 18, "neural rendering"): runs on the image the upscaler produced. Experimental;
++// NVIDIA's NGX runtime loads the feature library from the folder of the other NGX libraries.
++struct NrEval {
++  ID3D12Resource* color = nullptr;   // SRV state, output size
++  ID3D12Resource* depth = nullptr;   // SRV state, render size (inverted depth)
++  ID3D12Resource* motion = nullptr;  // SRV state, render size
++  ID3D12Resource* output = nullptr;  // UAV state, output size
++  uint32_t render_w = 0, render_h = 0, out_w = 0, out_h = 0;
++  bool reset = false;
++  float intensity = 1.0f, local_tone = 1.0f, local_structure = 1.0f, skin_structure = 1.0f;
++  bool auto_mask = true;
++};
++
++bool NrEvaluate(ID3D12GraphicsCommandList* list, const NrEval& eval);
++bool NrFailed();
++
+ bool DlssCompiledIn();
+ bool DlssInit(ID3D12Device* device);
+ bool DlssEvaluate(ID3D12GraphicsCommandList* list, const DlssEval& eval);
+diff --git a/src/graphics/d3d12/gow2_dlss.cpp b/src/graphics/d3d12/gow2_dlss.cpp
+index 0fecf91..898f1a1 100644
+--- a/src/graphics/d3d12/gow2_dlss.cpp
++++ b/src/graphics/d3d12/gow2_dlss.cpp
+@@ -3,6 +3,7 @@
+ // nvngx_dlss.dll is loaded at run time from the game folder when it is present.
+ #include <rex/graphics/d3d12/gow2_dlss.h>
+ 
++#include <cstdio>
+ #include <filesystem>
+ 
+ #include <rex/logging.h>
+@@ -25,6 +26,10 @@ NVSDK_NGX_Parameter* g_params = nullptr;
+ NVSDK_NGX_Handle* g_feature = nullptr;
+ bool g_init_tried = false;
+ bool g_ok = false;
++NVSDK_NGX_Parameter* g_nr_params = nullptr;
++NVSDK_NGX_Handle* g_nr_feature = nullptr;
++uint32_t g_nr_w = 0, g_nr_h = 0;
++bool g_nr_failed = false;
+ uint32_t g_in_w, g_in_h, g_out_w, g_out_h;
+ int g_quality = -1;
+ }  // namespace
+@@ -178,7 +183,81 @@ bool DlssEvaluate(ID3D12GraphicsCommandList* list, const DlssEval& e) {
+   return true;
+ }
+ 
++static void NrSetRect(const char* name, uint32_t w, uint32_t h) {
++  char key[64];
++  std::snprintf(key, sizeof key, "%sSubrectBaseX", name);
++  NVSDK_NGX_Parameter_SetUI(g_nr_params, key, 0);
++  std::snprintf(key, sizeof key, "%sSubrectBaseY", name);
++  NVSDK_NGX_Parameter_SetUI(g_nr_params, key, 0);
++  std::snprintf(key, sizeof key, "%sSubrectWidth", name);
++  NVSDK_NGX_Parameter_SetUI(g_nr_params, key, w);
++  std::snprintf(key, sizeof key, "%sSubrectHeight", name);
++  NVSDK_NGX_Parameter_SetUI(g_nr_params, key, h);
++}
++
++bool NrEvaluate(ID3D12GraphicsCommandList* list, const NrEval& e) {
++  if (!g_ok || g_nr_failed) return false;
++  if (!g_nr_params && NVSDK_NGX_FAILED(NVSDK_NGX_D3D12_AllocateParameters(&g_nr_params))) {
++    g_nr_failed = true;
++    return false;
++  }
++  if (!g_nr_feature || g_nr_w != e.out_w || g_nr_h != e.out_h) {
++    if (g_nr_feature) {
++      NVSDK_NGX_D3D12_ReleaseFeature(g_nr_feature);
++      g_nr_feature = nullptr;
++    }
++    NVSDK_NGX_Parameter_SetUI(g_nr_params, "DLSSNR.Width", e.out_w);
++    NVSDK_NGX_Parameter_SetUI(g_nr_params, "DLSSNR.Height", e.out_h);
++    NVSDK_NGX_Parameter_SetF(g_nr_params, "DLSSNR.ScalingRatio", 1.0f);
++    NVSDK_NGX_Parameter_SetUI(g_nr_params, "DLSSNR.Hint.Render.Preset", 0);
++    NVSDK_NGX_Parameter_SetUI(g_nr_params, "CreationNodeMask", 1);
++    NVSDK_NGX_Parameter_SetUI(g_nr_params, "VisibilityNodeMask", 1);
++    NVSDK_NGX_Result r = NVSDK_NGX_D3D12_CreateFeature(list, NVSDK_NGX_Feature(18), g_nr_params,
++                                                       &g_nr_feature);
++    if (NVSDK_NGX_FAILED(r)) {
++      REXGPU_WARN("DLSS NR: feature creation failed 0x{:08X} ({}x{})", uint32_t(r), e.out_w, e.out_h);
++      g_nr_feature = nullptr;
++      g_nr_failed = true;
++      return false;
++    }
++    g_nr_w = e.out_w;
++    g_nr_h = e.out_h;
++    REXGPU_WARN("DLSS NR: feature created {}x{}", e.out_w, e.out_h);
++  }
++  NVSDK_NGX_Parameter_SetD3d12Resource(g_nr_params, "DLSSNR.Color", e.color);
++  NVSDK_NGX_Parameter_SetD3d12Resource(g_nr_params, "DLSSNR.Output", e.output);
++  NVSDK_NGX_Parameter_SetD3d12Resource(g_nr_params, "DLSSNR.MVec", e.motion);
++  NVSDK_NGX_Parameter_SetD3d12Resource(g_nr_params, "DLSSNR.Depth", e.depth);
++  NrSetRect("DLSSNR.Color", e.out_w, e.out_h);
++  NrSetRect("DLSSNR.Output", e.out_w, e.out_h);
++  NrSetRect("DLSSNR.MVec", e.render_w, e.render_h);
++  NrSetRect("DLSSNR.Depth", e.render_w, e.render_h);
++  NVSDK_NGX_Parameter_SetF(g_nr_params, "DLSSNR.MVecScaleX", 1.0f);
++  NVSDK_NGX_Parameter_SetF(g_nr_params, "DLSSNR.MVecScaleY", 1.0f);
++  NVSDK_NGX_Parameter_SetI(g_nr_params, "DLSSNR.DepthInverted", 1);
++  NVSDK_NGX_Parameter_SetI(g_nr_params, "DLSSNR.Reset", e.reset ? 1 : 0);
++  NVSDK_NGX_Parameter_SetI(g_nr_params, "DLSSNR.Enabled", 1);
++  NVSDK_NGX_Parameter_SetI(g_nr_params, "DLSSNR.UseAutoMask", e.auto_mask ? 1 : 0);
++  NVSDK_NGX_Parameter_SetF(g_nr_params, "DLSSNR.Intensity", e.intensity);
++  NVSDK_NGX_Parameter_SetF(g_nr_params, "DLSSNR.LocalToneStrength", e.local_tone);
++  NVSDK_NGX_Parameter_SetF(g_nr_params, "DLSSNR.LocalStructureStrength", e.local_structure);
++  NVSDK_NGX_Parameter_SetF(g_nr_params, "DLSSNR.SkinStructureStrength", e.skin_structure);
++  NVSDK_NGX_Result r = NVSDK_NGX_D3D12_EvaluateFeature(list, g_nr_feature, g_nr_params, nullptr);
++  if (NVSDK_NGX_FAILED(r)) {
++    REXGPU_WARN("DLSS NR: evaluate failed 0x{:08X}", uint32_t(r));
++    g_nr_failed = true;
++    return false;
++  }
++  return true;
++}
++
++bool NrFailed() { return g_nr_failed; }
++
+ void DlssShutdown() {
++  if (g_nr_feature) NVSDK_NGX_D3D12_ReleaseFeature(g_nr_feature);
++  g_nr_feature = nullptr;
++  if (g_nr_params) NVSDK_NGX_D3D12_DestroyParameters(g_nr_params);
++  g_nr_params = nullptr;
+   if (g_feature) NVSDK_NGX_D3D12_ReleaseFeature(g_feature);
+   g_feature = nullptr;
+   if (g_params) NVSDK_NGX_D3D12_DestroyParameters(g_params);
+@@ -194,6 +273,8 @@ bool DlssCompiledIn() { return true; }
+ 
+ bool DlssInit(ID3D12Device*) { return false; }
+ bool DlssEvaluate(ID3D12GraphicsCommandList*, const DlssEval&) { return false; }
++bool NrEvaluate(ID3D12GraphicsCommandList*, const NrEval&) { return false; }
++bool NrFailed() { return true; }
+ void DlssShutdown() {}
+ bool DlssCompiledIn() { return false; }
+ 
+diff --git a/src/graphics/d3d12/gow2_upscale.cpp b/src/graphics/d3d12/gow2_upscale.cpp
+index 8a86043..046d3e9 100644
+--- a/src/graphics/d3d12/gow2_upscale.cpp
++++ b/src/graphics/d3d12/gow2_upscale.cpp
+@@ -33,6 +33,14 @@ REXCVAR_DEFINE_BOOL(gow2_dlss_hdr, false, "gfx", "Tell DLSS the scene colour is
+ REXCVAR_DEFINE_INT32(gow2_mv_debug, 0, "gfx",
+                      "1 = write the motion vectors into the scene colour instead of the upscaled "
+                      "image (debug), 2 = bypass (copy input colour back)");
++REXCVAR_DEFINE_BOOL(gow2_nr, false, "gfx",
++                    "Experimental: run DLSS NR (neural rendering) on the DLSS output. Needs "
++                    "gow2_upscaler=dlss and nvngx_dlssnr.dll beside nvngx_dlss.dll");
++REXCVAR_DEFINE_DOUBLE(gow2_nr_intensity, 1.0, "gfx", "DLSS NR intensity");
++REXCVAR_DEFINE_DOUBLE(gow2_nr_tone, 1.0, "gfx", "DLSS NR local tone strength");
++REXCVAR_DEFINE_DOUBLE(gow2_nr_structure, 1.0, "gfx", "DLSS NR local structure strength");
++REXCVAR_DEFINE_DOUBLE(gow2_nr_skin, 1.0, "gfx", "DLSS NR skin structure strength");
++REXCVAR_DEFINE_BOOL(gow2_nr_automask, true, "gfx", "DLSS NR: let the model pick what to treat");
+ REXCVAR_DEFINE_BOOL(gow2_upscale_typed_copy, false, "gfx",
+                     "Give FSR the same typed copy of the frame that DLSS always reads (debug: "
+                     "exercises the DLSS input path on any GPU)");
+@@ -110,6 +118,9 @@ struct Job {
+   D3D12_GPU_DESCRIPTOR_HANDLE table_mv, table_wb;
+   ID3D12Resource* mv = nullptr;   // owned by g_mv
+   ID3D12Resource* out = nullptr;     // owned by g.out
++  ID3D12Resource* out2 = nullptr;    // owned by g.out2: DLSS NR output, or null
++  float nr_intensity = 1, nr_tone = 1, nr_structure = 1, nr_skin = 1;
++  bool nr_automask = true;
+   ID3D12Resource* final_ = nullptr;  // owned by g.final_: what the presenter shows
+   ID3D12Resource* color_typed = nullptr;  // owned by g.color_typed: typed copy of color, or null
+   uint64_t submission = 0;
+@@ -123,7 +134,7 @@ struct Gpu {
+   ComPtr<ID3D12DescriptorHeap> heap;
+   UINT inc = 0;
+   bool keep_alpha = false;
+-  ComPtr<ID3D12Resource> mv, out, final_;
++  ComPtr<ID3D12Resource> mv, out, out2, final_;
+   uint32_t mv_w = 0, mv_h = 0, out_w = 0, out_h = 0;
+   ComPtr<ID3D12Resource> color_typed;
+   uint32_t color_typed_w = 0, color_typed_h = 0;
+@@ -436,6 +447,39 @@ void RunJob(ID3D12GraphicsCommandList* list, void* user) {
+       e.hdr = j.hdr;
+       e.quality = j.quality;
+       have_out = DlssEvaluate(list, e);
++      if (have_out && j.out2) {
++        // DLSS NR on the upscaled image: out (UAV) -> NR -> out2, then copied back into out.
++        Barrier(list, j.out, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
++                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++        NrEval n;
++        n.color = j.out;
++        n.output = j.out2;
++        n.depth = j.depth.Get();
++        n.motion = j.mv;
++        n.render_w = j.rw;
++        n.render_h = j.rh;
++        n.out_w = j.ow;
++        n.out_h = j.oh;
++        n.reset = j.reset;
++        n.intensity = j.nr_intensity;
++        n.local_tone = j.nr_tone;
++        n.local_structure = j.nr_structure;
++        n.skin_structure = j.nr_skin;
++        n.auto_mask = j.nr_automask;
++        if (NrEvaluate(list, n)) {
++          Barrier(list, j.out2, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
++                  D3D12_RESOURCE_STATE_COPY_SOURCE);
++          Barrier(list, j.out, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
++                  D3D12_RESOURCE_STATE_COPY_DEST);
++          list->CopyResource(j.out, j.out2);
++          Barrier(list, j.out, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++          Barrier(list, j.out2, D3D12_RESOURCE_STATE_COPY_SOURCE,
++                  D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++        } else {
++          Barrier(list, j.out, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
++                  D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++        }
++      }
+     }
+     if (!have_out) MarkBackendFailed(j.backend);
+   }
+@@ -643,6 +687,13 @@ bool UpscaleFinal(D3D12CommandProcessor& cp, ID3D12Resource* color, uint32_t in_
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+     g.out_w = ow;
+     g.out_h = oh;
++    if (g.out2) g.graveyard.emplace_back(cp.GetCurrentSubmission(), g.out2);
++    g.out2.Reset();
++  }
++  const bool want_nr = REXCVAR_GET(gow2_nr) && backend_sel == 1 && !NrFailed();
++  if (want_nr && !g.out2) {
++    g.out2 = MakeTex(g.device.Get(), ow, oh, DXGI_FORMAT_R16G16B16A16_FLOAT,
++                     D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+   }
+   if (!g.mv || !g.out || !g.final_) return false;
+ 
+@@ -655,6 +706,14 @@ bool UpscaleFinal(D3D12CommandProcessor& cp, ID3D12Resource* color, uint32_t in_
+   job->oh = oh;
+   job->mv = g.mv.Get();
+   job->out = g.out.Get();
++  if (want_nr && g.out2) {
++    job->out2 = g.out2.Get();
++    job->nr_intensity = float(REXCVAR_GET(gow2_nr_intensity));
++    job->nr_tone = float(REXCVAR_GET(gow2_nr_tone));
++    job->nr_structure = float(REXCVAR_GET(gow2_nr_structure));
++    job->nr_skin = float(REXCVAR_GET(gow2_nr_skin));
++    job->nr_automask = REXCVAR_GET(gow2_nr_automask);
++  }
+   job->final_ = g.final_.Get();
+   const int mode = ModeFromRatio(double(rh) / double(oh));
+   job->quality = mode;
