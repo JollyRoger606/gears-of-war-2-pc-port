@@ -1,0 +1,298 @@
+diff --git a/include/rex/graphics/d3d12/gow2_dlss.h b/include/rex/graphics/d3d12/gow2_dlss.h
+index 902f3c5..1bd09e7 100644
+--- a/include/rex/graphics/d3d12/gow2_dlss.h
++++ b/include/rex/graphics/d3d12/gow2_dlss.h
+@@ -31,6 +31,7 @@ struct NrEval {
+   bool reset = false;
+   float intensity = 1.0f, local_tone = 1.0f, local_structure = 1.0f, skin_structure = 1.0f;
+   bool auto_mask = true;
++  float mv_scale = 1.0f;  // motion vectors (render pixels) -> pixels of `color`
+ };
+ 
+ bool NrEvaluate(ID3D12GraphicsCommandList* list, const NrEval& eval);
+diff --git a/src/graphics/d3d12/gow2_dlss.cpp b/src/graphics/d3d12/gow2_dlss.cpp
+index 898f1a1..f91bba6 100644
+--- a/src/graphics/d3d12/gow2_dlss.cpp
++++ b/src/graphics/d3d12/gow2_dlss.cpp
+@@ -232,8 +232,8 @@ bool NrEvaluate(ID3D12GraphicsCommandList* list, const NrEval& e) {
+   NrSetRect("DLSSNR.Output", e.out_w, e.out_h);
+   NrSetRect("DLSSNR.MVec", e.render_w, e.render_h);
+   NrSetRect("DLSSNR.Depth", e.render_w, e.render_h);
+-  NVSDK_NGX_Parameter_SetF(g_nr_params, "DLSSNR.MVecScaleX", 1.0f);
+-  NVSDK_NGX_Parameter_SetF(g_nr_params, "DLSSNR.MVecScaleY", 1.0f);
++  NVSDK_NGX_Parameter_SetF(g_nr_params, "DLSSNR.MVecScaleX", e.mv_scale);
++  NVSDK_NGX_Parameter_SetF(g_nr_params, "DLSSNR.MVecScaleY", e.mv_scale);
+   NVSDK_NGX_Parameter_SetI(g_nr_params, "DLSSNR.DepthInverted", 1);
+   NVSDK_NGX_Parameter_SetI(g_nr_params, "DLSSNR.Reset", e.reset ? 1 : 0);
+   NVSDK_NGX_Parameter_SetI(g_nr_params, "DLSSNR.Enabled", 1);
+diff --git a/src/graphics/d3d12/gow2_upscale.cpp b/src/graphics/d3d12/gow2_upscale.cpp
+index 046d3e9..209d50f 100644
+--- a/src/graphics/d3d12/gow2_upscale.cpp
++++ b/src/graphics/d3d12/gow2_upscale.cpp
+@@ -41,6 +41,12 @@ REXCVAR_DEFINE_DOUBLE(gow2_nr_tone, 1.0, "gfx", "DLSS NR local tone strength");
+ REXCVAR_DEFINE_DOUBLE(gow2_nr_structure, 1.0, "gfx", "DLSS NR local structure strength");
+ REXCVAR_DEFINE_DOUBLE(gow2_nr_skin, 1.0, "gfx", "DLSS NR skin structure strength");
+ REXCVAR_DEFINE_BOOL(gow2_nr_automask, true, "gfx", "DLSS NR: let the model pick what to treat");
++REXCVAR_DEFINE_DOUBLE(gow2_nr_scale, 1.0, "gfx",
++                      "DLSS NR resolution scale, 0.4 .. 1. Below 1 the model runs on a smaller copy of the "
++                      "image and only what it changed is added back to the full-size frame: the cost "
++                      "falls roughly with the pixel count");
++REXCVAR_DEFINE_DOUBLE(gow2_nr_residual, 1.0, "gfx",
++                      "Strength of the NR change added back when gow2_nr_scale is below 1");
+ REXCVAR_DEFINE_BOOL(gow2_upscale_typed_copy, false, "gfx",
+                     "Give FSR the same typed copy of the frame that DLSS always reads (debug: "
+                     "exercises the DLSS input path on any GPU)");
+@@ -102,6 +108,42 @@ void main(uint3 id : SV_DispatchThreadID) {
+ }
+ )";
+ 
++// DLSS NR below full size: the frame is shrunk for the model, and only the model's change is added back.
++const char kNrDownHlsl[] = R"(
++cbuffer C : register(b0) { uint2 dst_size; uint2 pad; };
++Texture2D<float4> src : register(t0);
++RWTexture2D<float4> dst : register(u0);
++SamplerState lin : register(s0);
++[numthreads(8, 8, 1)]
++void main(uint3 id : SV_DispatchThreadID) {
++  if (id.x >= dst_size.x || id.y >= dst_size.y) return;
++  // The source texels this destination texel covers: bilinear taps at its four quarter points.
++  float2 uv = (float2(id.xy) + 0.5) / float2(dst_size);
++  float2 q = 0.25 / float2(dst_size);
++  float4 c = src.SampleLevel(lin, uv + float2(-q.x, -q.y), 0) + src.SampleLevel(lin, uv + float2(q.x, -q.y), 0) +
++             src.SampleLevel(lin, uv + float2(-q.x, q.y), 0) + src.SampleLevel(lin, uv + float2(q.x, q.y), 0);
++  dst[id.xy] = c * 0.25;
++}
++)";
++
++const char kNrComposeHlsl[] = R"(
++cbuffer C : register(b0) { uint2 dst_size; float gain; float pad; };
++Texture2D<float4> nr_in : register(t0);
++Texture2D<float4> nr_out : register(t1);
++Texture2D<float4> full : register(t2);
++RWTexture2D<float4> dst : register(u0);
++SamplerState lin : register(s0);
++[numthreads(8, 8, 1)]
++void main(uint3 id : SV_DispatchThreadID) {
++  if (id.x >= dst_size.x || id.y >= dst_size.y) return;
++  float2 uv = (float2(id.xy) + 0.5) / float2(dst_size);
++  float4 f = full[id.xy];
++  float3 r = nr_out.SampleLevel(lin, uv, 0).rgb - nr_in.SampleLevel(lin, uv, 0).rgb;
++  r = isfinite(r.x + r.y + r.z) ? r : float3(0, 0, 0);
++  dst[id.xy] = float4(max(f.rgb + gain * r, 0.0), f.a);
++}
++)";
++
+ struct Job {
+   ComPtr<ID3D12Resource> color, depth;
+   DXGI_FORMAT color_format = DXGI_FORMAT_UNKNOWN;  // typed view format of color
+@@ -121,6 +163,11 @@ struct Job {
+   ID3D12Resource* out2 = nullptr;    // owned by g.out2: DLSS NR output, or null
+   float nr_intensity = 1, nr_tone = 1, nr_structure = 1, nr_skin = 1;
+   bool nr_automask = true;
++  // Reduced-size NR (nr_w < ow): the shrunk frame, the model's output, and the descriptors for both passes.
++  uint32_t nr_w = 0, nr_h = 0;
++  float nr_residual = 1.0f;
++  ID3D12Resource *nr_in = nullptr, *nr_out = nullptr;
++  D3D12_GPU_DESCRIPTOR_HANDLE table_nr_down, table_nr_comp;
+   ID3D12Resource* final_ = nullptr;  // owned by g.final_: what the presenter shows
+   ID3D12Resource* color_typed = nullptr;  // owned by g.color_typed: typed copy of color, or null
+   uint64_t submission = 0;
+@@ -135,6 +182,11 @@ struct Gpu {
+   UINT inc = 0;
+   bool keep_alpha = false;
+   ComPtr<ID3D12Resource> mv, out, out2, final_;
++  ComPtr<ID3D12RootSignature> rs_nr;
++  ComPtr<ID3D12PipelineState> pso_nr_down, pso_nr_comp;
++  ComPtr<ID3D12DescriptorHeap> nr_heap;
++  ComPtr<ID3D12Resource> nr_in, nr_out;
++  uint32_t nr_w = 0, nr_h = 0;
+   uint32_t mv_w = 0, mv_h = 0, out_w = 0, out_h = 0;
+   ComPtr<ID3D12Resource> color_typed;
+   uint32_t color_typed_w = 0, color_typed_h = 0;
+@@ -242,6 +294,48 @@ bool InitGpu(D3D12CommandProcessor& cp) {
+   if (FAILED(dev->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&g.heap)))) return false;
+   g.inc = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+ 
++  // The reduced-size NR passes: 3 textures in, 1 out, a linear sampler.
++  {
++    D3D12_DESCRIPTOR_RANGE nr_ranges[2] = {};
++    nr_ranges[0].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
++    nr_ranges[0].NumDescriptors = 3;
++    nr_ranges[0].OffsetInDescriptorsFromTableStart = 0;
++    nr_ranges[1].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_UAV;
++    nr_ranges[1].NumDescriptors = 1;
++    nr_ranges[1].OffsetInDescriptorsFromTableStart = 3;
++    D3D12_ROOT_PARAMETER nr_params[2] = {};
++    nr_params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_32BIT_CONSTANTS;
++    nr_params[0].Constants.Num32BitValues = 4;
++    nr_params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
++    nr_params[1].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
++    nr_params[1].DescriptorTable.NumDescriptorRanges = 2;
++    nr_params[1].DescriptorTable.pDescriptorRanges = nr_ranges;
++    nr_params[1].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
++    D3D12_STATIC_SAMPLER_DESC ss = {};
++    ss.Filter = D3D12_FILTER_MIN_MAG_MIP_LINEAR;
++    ss.AddressU = ss.AddressV = ss.AddressW = D3D12_TEXTURE_ADDRESS_MODE_CLAMP;
++    ss.MaxLOD = D3D12_FLOAT32_MAX;
++    ss.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
++    D3D12_ROOT_SIGNATURE_DESC nrd = {};
++    nrd.NumParameters = 2;
++    nrd.pParameters = nr_params;
++    nrd.NumStaticSamplers = 1;
++    nrd.pStaticSamplers = &ss;
++    ComPtr<ID3DBlob> nrblob, nrerr;
++    if (SUCCEEDED(D3D12SerializeRootSignature(&nrd, D3D_ROOT_SIGNATURE_VERSION_1, &nrblob, &nrerr)) &&
++        SUCCEEDED(dev->CreateRootSignature(0, nrblob->GetBufferPointer(), nrblob->GetBufferSize(),
++                                           IID_PPV_ARGS(&g.rs_nr)))) {
++      g.pso_nr_down = MakePso(dev, g.rs_nr.Get(), kNrDownHlsl, "gow2_nr_down", nullptr);
++      g.pso_nr_comp = MakePso(dev, g.rs_nr.Get(), kNrComposeHlsl, "gow2_nr_compose", nullptr);
++    }
++    D3D12_DESCRIPTOR_HEAP_DESC nh = {};
++    nh.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
++    nh.NumDescriptors = kSlices * 8;
++    nh.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
++    if (FAILED(dev->CreateDescriptorHeap(&nh, IID_PPV_ARGS(&g.nr_heap)))) g.nr_heap.Reset();
++    if (!g.pso_nr_down || !g.pso_nr_comp || !g.nr_heap) REXGPU_WARN("GOW2 upscale: reduced-size NR unavailable");
++  }
++
+   g.ok = true;
+   REXGPU_WARN("GOW2 upscale: GPU objects ready");
+   return true;
+@@ -451,22 +545,58 @@ void RunJob(ID3D12GraphicsCommandList* list, void* user) {
+         // DLSS NR on the upscaled image: out (UAV) -> NR -> out2, then copied back into out.
+         Barrier(list, j.out, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                 D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++        const bool scaled = j.nr_in && j.nr_out;
++        if (scaled) {
++          // Shrink the frame for the model (full frame -> nr_in).
++          ID3D12DescriptorHeap* nh[1] = {g.nr_heap.Get()};
++          list->SetDescriptorHeaps(1, nh);
++          list->SetComputeRootSignature(g.rs_nr.Get());
++          list->SetPipelineState(g.pso_nr_down.Get());
++          const uint32_t dc[4] = {j.nr_w, j.nr_h, 0, 0};
++          list->SetComputeRoot32BitConstants(0, 4, dc, 0);
++          list->SetComputeRootDescriptorTable(1, j.table_nr_down);
++          list->Dispatch((j.nr_w + 7) / 8, (j.nr_h + 7) / 8, 1);
++          Barrier(list, j.nr_in, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
++                  D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++        }
+         NrEval n;
+-        n.color = j.out;
+-        n.output = j.out2;
++        n.color = scaled ? j.nr_in : j.out;
++        n.output = scaled ? j.nr_out : j.out2;
+         n.depth = j.depth.Get();
+         n.motion = j.mv;
+         n.render_w = j.rw;
+         n.render_h = j.rh;
+-        n.out_w = j.ow;
+-        n.out_h = j.oh;
++        n.out_w = scaled ? j.nr_w : j.ow;
++        n.out_h = scaled ? j.nr_h : j.oh;
++        if (scaled) n.mv_scale = float(j.nr_w) / float(j.ow);
+         n.reset = j.reset;
+         n.intensity = j.nr_intensity;
+         n.local_tone = j.nr_tone;
+         n.local_structure = j.nr_structure;
+         n.skin_structure = j.nr_skin;
+         n.auto_mask = j.nr_automask;
+-        if (NrEvaluate(list, n)) {
++        const bool nr_ok = NrEvaluate(list, n);
++        if (scaled) {
++          if (nr_ok) {
++            // Add what the model changed back onto the full-size frame (out + residual -> out2).
++            Barrier(list, j.nr_out, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
++                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
++            ID3D12DescriptorHeap* nh[1] = {g.nr_heap.Get()};
++            list->SetDescriptorHeaps(1, nh);
++            list->SetComputeRootSignature(g.rs_nr.Get());
++            list->SetPipelineState(g.pso_nr_comp.Get());
++            uint32_t cc[4] = {j.ow, j.oh, 0, 0};
++            std::memcpy(&cc[2], &j.nr_residual, 4);
++            list->SetComputeRoot32BitConstants(0, 4, cc, 0);
++            list->SetComputeRootDescriptorTable(1, j.table_nr_comp);
++            list->Dispatch((j.ow + 7) / 8, (j.oh + 7) / 8, 1);
++            Barrier(list, j.nr_out, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
++                    D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++          }
++          Barrier(list, j.nr_in, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
++                  D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++        }
++        if (nr_ok) {
+           Barrier(list, j.out2, D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
+                   D3D12_RESOURCE_STATE_COPY_SOURCE);
+           Barrier(list, j.out, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+@@ -714,6 +844,30 @@ bool UpscaleFinal(D3D12CommandProcessor& cp, ID3D12Resource* color, uint32_t in_
+     job->nr_skin = float(REXCVAR_GET(gow2_nr_skin));
+     job->nr_automask = REXCVAR_GET(gow2_nr_automask);
+   }
++  if (job->out2) {
++    const double s = std::clamp(REXCVAR_GET(gow2_nr_scale), 0.4, 1.0);
++    if (s < 0.999 && g.rs_nr && g.pso_nr_down && g.pso_nr_comp && g.nr_heap) {
++      const uint32_t nw = std::max<uint32_t>(64, uint32_t(std::lround(ow * s)) & ~1u);
++      const uint32_t nh = std::max<uint32_t>(64, uint32_t(std::lround(oh * s)) & ~1u);
++      if (!g.nr_in || g.nr_w != nw || g.nr_h != nh) {
++        if (g.nr_in) g.graveyard.emplace_back(cp.GetCurrentSubmission(), g.nr_in);
++        if (g.nr_out) g.graveyard.emplace_back(cp.GetCurrentSubmission(), g.nr_out);
++        g.nr_in = MakeTex(g.device.Get(), nw, nh, DXGI_FORMAT_R16G16B16A16_FLOAT,
++                          D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++        g.nr_out = MakeTex(g.device.Get(), nw, nh, DXGI_FORMAT_R16G16B16A16_FLOAT,
++                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
++        g.nr_w = nw;
++        g.nr_h = nh;
++      }
++      if (g.nr_in && g.nr_out) {
++        job->nr_in = g.nr_in.Get();
++        job->nr_out = g.nr_out.Get();
++        job->nr_w = nw;
++        job->nr_h = nh;
++        job->nr_residual = float(REXCVAR_GET(gow2_nr_residual));
++      }
++    }
++  }
+   job->final_ = g.final_.Get();
+   const int mode = ModeFromRatio(double(rh) / double(oh));
+   job->quality = mode;
+@@ -795,6 +949,42 @@ bool UpscaleFinal(D3D12CommandProcessor& cp, ID3D12Resource* color, uint32_t in_
+   job->table_mv = gpu;
+   job->table_wb = gpu;
+   job->table_wb.ptr += 2ull * g.inc;
++  if (job->nr_in) {
++    // Reduced-size NR: 8 descriptors per slice, 4 for the shrink pass and 4 for the compose pass.
++    D3D12_CPU_DESCRIPTOR_HANDLE ncpu = g.nr_heap->GetCPUDescriptorHandleForHeapStart();
++    D3D12_GPU_DESCRIPTOR_HANDLE ngpu = g.nr_heap->GetGPUDescriptorHandleForHeapStart();
++    ncpu.ptr += size_t(slice) * 8 * g.inc;
++    ngpu.ptr += uint64_t(slice) * 8 * g.inc;
++    auto nsrv = [&](ID3D12Resource* r, uint32_t idx) {
++      D3D12_SHADER_RESOURCE_VIEW_DESC d = {};
++      d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
++      d.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
++      d.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
++      d.Texture2D.MipLevels = 1;
++      D3D12_CPU_DESCRIPTOR_HANDLE h = ncpu;
++      h.ptr += size_t(idx) * g.inc;
++      g.device->CreateShaderResourceView(r, &d, h);
++    };
++    auto nuav = [&](ID3D12Resource* r, uint32_t idx) {
++      D3D12_UNORDERED_ACCESS_VIEW_DESC d = {};
++      d.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
++      d.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
++      D3D12_CPU_DESCRIPTOR_HANDLE h = ncpu;
++      h.ptr += size_t(idx) * g.inc;
++      g.device->CreateUnorderedAccessView(r, nullptr, &d, h);
++    };
++    nsrv(job->out, 0);  // shrink: the full frame in (the other two are padding), nr_in out
++    nsrv(job->out, 1);
++    nsrv(job->out, 2);
++    nuav(job->nr_in, 3);
++    nsrv(job->nr_in, 4);  // compose: nr_in, nr_out and the full frame in, out2 out
++    nsrv(job->nr_out, 5);
++    nsrv(job->out, 6);
++    nuav(job->out2, 7);
++    job->table_nr_down = ngpu;
++    job->table_nr_comp = ngpu;
++    job->table_nr_comp.ptr += 4ull * g.inc;
++  }
+ 
+   {
+     static const char* kNames[] = {"Performance", "Balanced", "Quality", "Ultra Performance", "Ultra Quality", "Native"};

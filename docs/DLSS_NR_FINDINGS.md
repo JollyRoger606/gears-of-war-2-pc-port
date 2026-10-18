@@ -128,3 +128,30 @@ E. Measure with `scripts/perf-run.ps1` (frame time and GPU time) before judging 
 - RHI (https://github.com/RankFTW/RHI) is an installer for these community tools. Its source
   contains no NR call code; its OptiScaler configuration documents the behaviour above.
 - The public DLSS SDK headers in the `DLSS-main` copy have no NR feature definition.
+
+## Cutting the cost: NR at a reduced size (SDK patch 0020)
+
+At 21:9 (`gow2_widescreen=auto`, 3440x1440 monitor, `resolution_scale = 2`, DLSS DLAA) full-size NR made
+the hospital stutter: GPU 16.1 ms per frame, 58.4 fps, 34.7 hitches per minute (the heavy frames with
+about 2000 draws overran 16.7 ms). `gow2_nr_scale` (default 1, the launchers pass 0.5) shrinks the frame for
+the model and adds only what the model changed back onto the full-size frame
+(`gow2_nr_residual` scales that change). Written for this port; no code from other projects.
+
+`hospital_walk`, 2 runs each, RTX 5080:
+
+| | GPU avg / p99 | fps | Hitches per min |
+|---|---|---|---|
+| no DLSS, no NR | 7.45 / 12.4 ms | 60.0 | 0.5 |
+| DLSS only | 8.6 / 13.7 ms | 60.0 | 1.0 |
+| DLSS + NR, scale 1.0 | 16.1 / 20.5 ms | 58.4 | 34.7 |
+| DLSS + NR, scale 0.75 | 13.8 / 18.8 ms | 59.5 | 4.0 |
+| DLSS + NR, scale 0.5 | 11.6 / 16.9 ms | 60.0 | 1.5 |
+
+NR costs about 7.5 ms at full size, 5.2 ms at 0.75 and 3.0 ms at 0.5: roughly the pixel count plus about
+1 ms for the two extra passes. The one remaining hitch in the 0.5 and DLSS-only runs is the same game
+frame with 2100 draws and happens without NR too.
+
+Picture: crops of a static wall in the hospital at all four settings differ in tone and sharpness from
+DLSS alone, and I could not rank 0.5 against 1.0 reliably (NR is temporal and the captures are single
+frames). Judge it by eye; raise `gow2_nr_scale` if 0.5 looks too soft. The motion vectors given to the
+model are scaled by the NR size ratio; I did not verify the model's unit.

@@ -2,7 +2,7 @@
 // variant is a double-click. Built four times by scripts/build-launchers.ps1:
 //   LAUNCH_PERF 1  the performance patch: ROV render target path (SDK patch 0018)
 //   LAUNCH_PERF 0  without it: host render targets, the way the port ran before
-//   LAUNCH_NR   1  DLSS Super Resolution plus DLSS NR (SDK patch 0019, experimental)
+//   LAUNCH_NR   1  DLSS Super Resolution plus DLSS NR at half size (SDK patches 0019, 0020, experimental)
 //   LAUNCH_NR   0  no NR; the upscaler stays as gow2.toml says
 // Extra arguments given to the launcher are passed on to gow2.exe.
 #ifndef LAUNCH_PERF
@@ -79,7 +79,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   cmd += L" --render_target_path_d3d12=rtv";
 #endif
 #if LAUNCH_NR
-  cmd += L" --gow2_temporal=true --gow2_upscaler=dlss --gow2_nr=true";
+  cmd += L" --gow2_temporal=true --gow2_upscaler=dlss --gow2_nr=true --gow2_nr_scale=0.5";
 #endif
   if (forwarded.find(L"game_data_root") == std::wstring::npos) {
     const std::wstring data = FindGameData(dir);

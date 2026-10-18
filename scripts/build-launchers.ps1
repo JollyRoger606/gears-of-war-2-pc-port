@@ -11,7 +11,7 @@
     GoW2_NoPerfPatch_NoNR.exe   host render targets (the old path), no DLSS NR
     GoW2_NoPerfPatch_NR.exe     host render targets, DLSS Super Resolution + DLSS NR
 
-  The NR variants need the DLSS NR build (branch dlss-nr-experiment, SDK patch 0019) and
+  The NR variants need the DLSS NR build (branch dlss-nr-experiment, SDK patches 0019 and 0020; NR runs at half size, gow2_nr_scale=0.5) and
   nvngx_dlssnr.dll beside gow2.exe; the library is not part of this repository.
   Extra arguments given to a launcher go on to gow2.exe. The game folder is found as a "game-data"
   folder up to five levels above the launcher, else gow2.exe asks for it as usual.
