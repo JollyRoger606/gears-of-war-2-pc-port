@@ -1,6 +1,6 @@
 # DLSS 5 (DLSS NR) in this port: static findings
 
-Branch: `dlss-nr-experiment`. Status: **analysis only, nothing integrated, nothing executed.**
+Branch: `dlss-nr-experiment`. Status: **analysis only (Ghidra decompilation), nothing integrated, the library has not been run.**
 Date: 2026-10-18.
 
 The library is **not** in this repository and must never be: it is an NVIDIA pre-release build
@@ -41,36 +41,40 @@ Resolution: **colour, motion vectors and depth**. A control mask is optional (`U
 works as an upscaler plus a "neural rendering" pass. The community describes it as synthesising
 detail in the upscaler's output.
 
-## Things that stop it being a quick job
+## What Ghidra added (static decompilation of the exported NGX functions)
 
-1. **Feature number.** The public header (`nvsdk_ngx_defs.h`) has no entry for it; it must be one
-   of the `Reserved` slots. I could not read the value statically: no disassembler is set up on this
-   machine (Ghidra and IDA are not configured).
-2. **Caller check.** The code contains "Error: not called from NGX runtime", and the community
-   documentation says the library refuses callers whose module path does not contain `nvngx.dll`,
-   which is why they ship a second file named `nvngx.dll_dlssnr.dll`. Whether the driver's own NGX
-   core on an RTX 50 card dispatches the feature properly (the documentation says RTX 50 uses "the
-   original NVIDIA runtime") or whether a stand-in module is needed is unknown. Using a stand-in
-   means working around a check NVIDIA put in, on an unreleased library; I would want your explicit
-   decision before doing that.
-3. **Cost.** Press reports show roughly 14 ms extra at 4K on a 5070 Ti for character models alone.
-   After the render-path fix this port spends 6-11 ms of GPU time per frame at 60 fps, with
-   16.7 ms available. The community cost scaler runs the model at 75 % scale by default and cost
-   falls with the square of that.
-4. **Look.** It changes lighting, skin and material appearance. It is not a faithful-port feature.
-5. **Licence.** Pre-release NVIDIA code that is not public. Keep the library, the add-ons and any
-   wrapper out of the repository and out of releases. This branch must not be pushed publicly with
-   anything derived from them beyond notes like this one.
+| Question | Answer |
+|---|---|
+| Feature number | **18** (`NVSDK_NGX_Feature_Reserved18` in the public header). `GetFeatureRequirements` and the creation path both use `0x12` |
+| GPU gate | Creation calls the architecture query and refuses everything below the Blackwell code `0x1b0` ("Unsupported GPU architecture ... minimum required 0x1b0"). An RTX 5080 passes |
+| `CreateFeature` input | `DLSSNR.Width`, `DLSSNR.Height`, `DLSSNR.ScalingRatio` (derived from `PerfQualityValue` when absent), `DLSSNR.Hint.Render.Preset` (masked with `0x7fffffff`), `CreationNodeMask`, `VisibilityNodeMask` |
+| `EvaluateFeature` input | **Color and Output are mandatory** ("Missing Color or Output parameter"); MVec and Depth are read; Color and Output must have valid rectangles; Backbuffer is checked against the Output rectangle (UI correction); the network may resize itself at run time ("App should recreate DLSSNR at the new scaling ratio") |
+| Needs from the process | The snippet loads NGX core itself ("Loaded NGXCore from path") and creates its GPU resources through NvAPI. So it still needs the NVIDIA driver's NGX runtime on the machine |
+| Caller check | **Every exported entry point** (`Init_Ext`, `CreateFeature`, `EvaluateFeature`, `GetFeatureRequirements`, `GetScratchBufferSize`) finds the module that contains the *return address* of the call, reads that module's file path, and fails with "Not called from NGX runtime" unless the path contains the text `nvngx.dll`. The caller here is `rexgpu-xenos.dll`, so a direct call from the port fails with error `0xbad00002` |
+
+## What that means
+
+- The interface is small and matches data the port already produces (colour, motion vectors, depth).
+  Writing the call is not the hard part.
+- The caller check is the real obstacle. A direct call from this port is refused by design. The
+  community gets past it with a stand-in module whose file name contains `nvngx.dll`, through which
+  the calls pass. That is **working around a check NVIDIA put in an unreleased library**, and
+  the library is a pre-release build that was extracted from another game. I will not add that
+  workaround without your explicit decision, and I would keep it out of anything pushed publicly.
+- Even with it working, cost is the next question: reported at roughly 14 ms at 4K for characters
+  alone on a 5070 Ti, against a budget where this port now uses 6-11 ms of 16.7 ms at 60 fps. The
+  community cost scaler (model at 75 % scale) exists for that reason.
+- It changes the look (lighting, skin, materials), which is not what a faithful port needs.
 
 ## Likely route if we continue
 
-A. Set up a disassembler (Ghidra) and read `CreateFeature` and `GetFeatureRequirements` to get the
-   feature number and the exact required parameter set.
-B. Write a small stand-alone test that loads the library from `dlss5-local`, asks
-   `GetFeatureRequirements` whether it is supported on this GPU and driver, and does nothing else.
-C. Only if B says yes: add the second evaluation to `gow2_upscale.cpp` after Super Resolution, off by
-   default and behind a setting, with the library path read from the local folder.
-D. Measure with `scripts/perf-run.ps1` (frame time and GPU time) before judging it.
+A. (done) Feature number, required parameters and caller check found, above.
+B. **Decision needed from you:** go through a stand-in module named like `nvngx.dll`, or stop here.
+C. If yes: a small stand-alone test that loads the library from `dlss5-local` and asks
+   `GetFeatureRequirements` whether it is supported on this GPU and driver, nothing else.
+D. Only if C says yes: add the second evaluation to `gow2_upscale.cpp` after Super Resolution, off
+   by default and behind a setting, with the library path read from the local folder.
+E. Measure with `scripts/perf-run.ps1` (frame time and GPU time) before judging it.
 
 ## Reference
 
