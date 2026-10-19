@@ -209,3 +209,35 @@ release build in `out\build\release`, which another session was using; the SDK `
 Dev tools added with it (dev build only, `GOW2_DEV_TOOLS=ON`): `gow2_dump.now` now also writes `f<k>_vel.bin`, and
 the dump files are written again (the readback map used a range that was larger than the buffer, so `*.bin`
 never appeared).
+
+## NR fade while the camera moves (SDK patch 0023)
+
+Why: the motion vectors the upscalers get are rebuilt from depth and the camera matrices only
+(`kMotionHlsl`, patch 0002), so anything that moves by itself (Marcus against a moving camera, Dom,
+enemies, the swaying sign) gets a wrong vector and ghosts. The engine's own velocity pass is not usable
+(half the frames read zero, the rest 0.3-0.7 times the real motion: see the 0022 notes), so this is the
+cheap mitigation: use less NR when the camera moves.
+
+What it does: each frame the CPU projects five points 3 m ahead of the camera with this frame's and last
+frame's view-projection and takes the largest screen shift, in pixels at 1920 wide. Below
+`gow2_nr_motion_lo` (3 px) NR keeps full strength; at `gow2_nr_motion_hi` (24 px) it is down to
+`gow2_nr_motion_min` (0); between the two it follows a smoothstep. The strength drops at once and
+returns over about 16 frames. With `gow2_nr_scale` below 1 (the launchers use 0.5) the strength scales
+the residual that is added back to the full-size frame, so at 0 the picture is exactly the Super
+Resolution image; at scale 1 it scales the NR intensity (whether intensity 0 is neutral is not checked).
+`gow2_nr_motion_fade=false` turns it off, `gow2_nr_motion_log=true` logs the shift and strength once a
+second.
+
+Measured, hospital_walk, 21:9, DLSS + NR at scale 0.5, 2 runs each: fade off GPU 11.56 ms avg / 59.7 fps /
+2.0 hitches per minute; fade on 11.62 ms / 60.0 fps / 1.0 per minute. No cost: NR still runs every frame
+(its history stays current), only its contribution is scaled.
+
+What the log shows in the walking scene: the shift sits near 0 when standing, 1-3 px when walking
+straight and 10-70 px when turning, so the fade is full strength when still and mostly off during turns.
+
+Not shown: that the ghosting is gone. Still frames from before and after (burst captures while walking
+and turning) look alike at the size I compared them, and the animation phase differs between runs, so I
+cannot call it fixed from screenshots; it needs a look in motion. Known limits: while the camera is still
+and a character moves, nothing fades (the camera shift is zero); NR therefore still ghosts there. The
+look changes between NR on and off (about 3 % brighter), so the fade shows as a gentle brightness
+change when you start and stop moving.

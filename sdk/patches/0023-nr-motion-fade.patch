@@ -1,0 +1,117 @@
+diff --git a/src/graphics/d3d12/gow2_upscale.cpp b/src/graphics/d3d12/gow2_upscale.cpp
+--- a/src/graphics/d3d12/gow2_upscale.cpp
++++ b/src/graphics/d3d12/gow2_upscale.cpp
+@@ -47,6 +47,17 @@
+                       "falls roughly with the pixel count");
+ REXCVAR_DEFINE_DOUBLE(gow2_nr_residual, 1.0, "gfx",
+                       "Strength of the NR change added back when gow2_nr_scale is below 1");
++REXCVAR_DEFINE_BOOL(gow2_nr_motion_fade, true, "gfx",
++                    "Fade DLSS NR out while the camera moves: the game gives the upscalers camera-only motion "
++                    "vectors, so characters and other moving objects ghost, and the model trusts them more than "
++                    "DLSS Super Resolution does. The fade follows how far a point 3 m ahead shifts on screen "
++                    "per frame (gow2_nr_motion_lo / _hi)");
++REXCVAR_DEFINE_DOUBLE(gow2_nr_motion_lo, 3.0, "gfx",
++                      "Screen shift per frame (pixels at 1920 wide) below which NR keeps full strength");
++REXCVAR_DEFINE_DOUBLE(gow2_nr_motion_hi, 24.0, "gfx",
++                      "Screen shift per frame (pixels at 1920 wide) at which NR fades to gow2_nr_motion_min");
++REXCVAR_DEFINE_DOUBLE(gow2_nr_motion_min, 0.0, "gfx", "NR strength left at full camera speed, 0 .. 1");
++REXCVAR_DEFINE_BOOL(gow2_nr_motion_log, false, "gfx", "Log the camera shift and the NR fade once a second");
+ REXCVAR_DEFINE_BOOL(gow2_upscale_typed_copy, false, "gfx",
+                     "Give FSR the same typed copy of the frame that DLSS always reads (debug: "
+                     "exercises the DLSS input path on any GPU)");
+@@ -166,6 +177,7 @@
+   // Reduced-size NR (nr_w < ow): the shrunk frame, the model's output, and the descriptors for both passes.
+   uint32_t nr_w = 0, nr_h = 0;
+   float nr_residual = 1.0f;
++  float nr_fade = 1.0f;  // 0 .. 1 from the camera speed; multiplies the NR strength
+   ID3D12Resource *nr_in = nullptr, *nr_out = nullptr;
+   D3D12_GPU_DESCRIPTOR_HANDLE table_nr_down, table_nr_comp;
+   ID3D12Resource* final_ = nullptr;  // owned by g.final_: what the presenter shows
+@@ -421,6 +433,46 @@
+   logged = true;
+   REXGPU_WARN("GOW2 upscale: the upscaler reads a typed copy of the frame (dxgi {} -> {}, {}x{})",
+               uint32_t(frame_format), uint32_t(view_format), w, h);
++}
++
++// How far the picture shifts between two frames from the camera alone: the largest screen shift (pixels, scaled
++// to a 1920-wide frame) of five points 3 m ahead of the camera. clip = (world, 1) * matrix, as the motion pass.
++float CameraShift1920(const double cur[16], const double inv[16], const double prv[16], const float td[3],
++                      uint32_t rw, uint32_t rh) {
++  constexpr double kDistance = 300.0;  // Unreal units are centimetres
++  static const double kPoints[5][2] = {{0.0, 0.0}, {-0.6, 0.0}, {0.6, 0.0}, {0.0, 0.5}, {0.0, -0.5}};
++  auto unproject = [&](double x, double y, double z, double p[4]) {
++    const double v[4] = {x, y, z, 1.0};
++    for (int j = 0; j < 4; ++j) p[j] = v[0] * inv[j] + v[1] * inv[4 + j] + v[2] * inv[8 + j] + v[3] * inv[12 + j];
++  };
++  (void)cur;
++  double worst = 0.0;
++  for (const auto& pt : kPoints) {
++    // The view depth of the point is 1 / q.w; it grows with z one way or the other, so bisect on it.
++    double q[4];
++    unproject(pt[0], pt[1], 0.0, q);
++    const double w0 = std::fabs(q[3]) > 1e-12 ? 1.0 / q[3] : 0.0;
++    unproject(pt[0], pt[1], 1.0, q);
++    const double w1 = std::fabs(q[3]) > 1e-12 ? 1.0 / q[3] : 0.0;
++    const bool grows = w1 > w0;
++    double lo = 0.0, hi = 1.0;
++    for (int i = 0; i < 40; ++i) {
++      const double mid = 0.5 * (lo + hi);
++      unproject(pt[0], pt[1], mid, q);
++      const double w = std::fabs(q[3]) > 1e-12 ? 1.0 / q[3] : 0.0;
++      ((w < kDistance) == grows ? lo : hi) = mid;
++    }
++    unproject(pt[0], pt[1], 0.5 * (lo + hi), q);
++    if (std::fabs(q[3]) < 1e-12) continue;
++    const double p[3] = {q[0] / q[3] + td[0], q[1] / q[3] + td[1], q[2] / q[3] + td[2]};
++    double c[4];
++    for (int j = 0; j < 4; ++j) c[j] = p[0] * prv[j] + p[1] * prv[4 + j] + p[2] * prv[8 + j] + prv[12 + j];
++    if (c[3] <= 1e-4) continue;
++    const double dx = (c[0] / c[3] - pt[0]) * 960.0;
++    const double dy = (c[1] / c[3] - pt[1]) * 0.5 * double(rh) * 1920.0 / double(rw);
++    worst = std::max(worst, std::sqrt(dx * dx + dy * dy));
++  }
++  return float(worst);
+ }
+ 
+ bool Invert4x4(const double m[16], double out[16]) {
+@@ -570,7 +622,7 @@
+         n.out_h = scaled ? j.nr_h : j.oh;
+         if (scaled) n.mv_scale = float(j.nr_w) / float(j.ow);
+         n.reset = j.reset;
+-        n.intensity = j.nr_intensity;
++        n.intensity = j.nr_intensity * (scaled ? 1.0f : j.nr_fade);
+         n.local_tone = j.nr_tone;
+         n.local_structure = j.nr_structure;
+         n.skin_structure = j.nr_skin;
+@@ -586,7 +638,8 @@
+             list->SetComputeRootSignature(g.rs_nr.Get());
+             list->SetPipelineState(g.pso_nr_comp.Get());
+             uint32_t cc[4] = {j.ow, j.oh, 0, 0};
+-            std::memcpy(&cc[2], &j.nr_residual, 4);
++            const float residual = j.nr_residual * j.nr_fade;
++            std::memcpy(&cc[2], &residual, 4);
+             list->SetComputeRoot32BitConstants(0, 4, cc, 0);
+             list->SetComputeRootDescriptorTable(1, j.table_nr_comp);
+             list->Dispatch((j.ow + 7) / 8, (j.oh + 7) / 8, 1);
+@@ -917,6 +970,21 @@
+   float td = std::sqrt(job->tdelta[0] * job->tdelta[0] + job->tdelta[1] * job->tdelta[1] +
+                        job->tdelta[2] * job->tdelta[2]);
+   if (td > 5000.0f) job->reset = true;  // teleport / camera cut
++  if (job->out2 && REXCVAR_GET(gow2_nr_motion_fade)) {
++    static float fade = 1.0f;
++    static uint32_t frames = 0;
++    const float shift = CameraShift1920(cur, inv, prv, job->tdelta, rw, rh);
++    const double lo = REXCVAR_GET(gow2_nr_motion_lo);
++    const double hi = std::max(REXCVAR_GET(gow2_nr_motion_hi), lo + 1e-3);
++    const double t = std::clamp((double(shift) - lo) / (hi - lo), 0.0, 1.0);
++    const double floor_strength = std::clamp(REXCVAR_GET(gow2_nr_motion_min), 0.0, 1.0);
++    const float target = float(floor_strength + (1.0 - floor_strength) * (1.0 - t * t * (3.0 - 2.0 * t)));
++    // Fade out at once, come back over about 16 frames, so a stop does not pop.
++    fade = job->reset ? 1.0f : (target < fade ? target : std::min(target, fade + 0.0625f));
++    job->nr_fade = fade;
++    if (REXCVAR_GET(gow2_nr_motion_log) && (++frames % 60) == 0)
++      REXGPU_WARN("GOW2 NR fade: camera shift {:.2f} px (1920 wide), strength {:.2f}", shift, fade);
++  }
+ 
+   // Descriptors (this job's slice of the ring).
+   uint32_t slice = (g.slice++) % kSlices;
