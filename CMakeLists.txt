@@ -165,10 +165,17 @@ add_executable(gow2_frame_stats_test EXCLUDE_FROM_ALL tools/tests/frame_stats_te
 add_executable(gow2_update_check_test EXCLUDE_FROM_ALL tools/tests/update_check_test.cpp)
 add_executable(gow2_audio_volume_test EXCLUDE_FROM_ALL tools/tests/audio_volume_test.cpp)
 add_executable(gow2_coalesced_text_test EXCLUDE_FROM_ALL tools/tests/coalesced_text_test.cpp)
+add_executable(gow2_prompt_scan_test EXCLUDE_FROM_ALL tools/tests/prompt_scan_test.cpp src/gow2_prompt_scan.cpp)
+add_executable(gow2_keycaps_test EXCLUDE_FROM_ALL tools/tests/keycaps_test.cpp src/gow2_keycaps.cpp)
+add_executable(gow2_atlas_image_test EXCLUDE_FROM_ALL tools/tests/atlas_image_test.cpp src/gow2_atlas_image.cpp)
+add_executable(gow2_widescreen_math_test EXCLUDE_FROM_ALL tools/tests/widescreen_math_test.cpp)
+add_executable(gow2_native_bindings_test EXCLUDE_FROM_ALL tools/tests/native_bindings_test.cpp
+    src/gow2_key_names.cpp src/gow2_native_bindings.cpp)
 foreach(_options_test gow2_toml_edit_test gow2_options_catalog_test gow2_options_model_test
         gow2_options_input_test gow2_options_values_test gow2_options_actions_test gow2_fps_cap_test
         gow2_audio_volume_test gow2_coalesced_text_test gow2_gpu_pick_test gow2_frame_stats_test
-        gow2_update_check_test)
+        gow2_update_check_test
+        gow2_prompt_scan_test gow2_keycaps_test gow2_atlas_image_test gow2_widescreen_math_test gow2_native_bindings_test)
     target_include_directories(${_options_test} PRIVATE src)
 endforeach()
 
