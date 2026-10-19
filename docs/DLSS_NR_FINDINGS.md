@@ -155,3 +155,57 @@ Picture: crops of a static wall in the hospital at all four settings differ in t
 DLSS alone, and I could not rank 0.5 against 1.0 reliably (NR is temporal and the captures are single
 frames). Judge it by eye; raise `gow2_nr_scale` if 0.5 looks too soft. The motion vectors given to the
 model are scaled by the NR size ratio; I did not verify the model's unit.
+
+## Object motion vectors from the game's velocity pass (SDK patch 0022, off by default)
+
+Goal: the camera-only vectors rebuilt from depth and the view-projection are wrong for anything that
+moves on screen by itself (Marcus is attached to the camera: his true vector is about 0, the
+reconstruction says the whole camera turn). `gow2_object_mv` (default off, needs `gow2_motion_blur = true`)
+feeds the game's own per-object velocity to DLSS and NR where it drew one.
+
+**What the game does** (measured at 1680x704, `resolution_scale = 2`, hospital): with motion blur on, 11-20
+draws per frame render skinned and rigid meshes (vertex shaders `C5B0195E728D405F`, `6FB528ADB85957D3`; pixel
+shaders `AC9A377DA32C4E18`, `516ACEC37A5F608B`, `D85BF7E40B528076`, `E58F8524DCC9E2E4`; a clear quad
+`A4A965C189287B99`) into a half-size `k_16_16` target and resolve it to a texture the blur composite
+(`B6B6DD4E7D91F3D9`, `tf3`) samples.
+
+- Encoding: pixel = `clamp(v / max(|v|, 1) * 0.5 + 0.5, 1/255, 1)` with `v = (curNDC - prevNDC) * c.xy`. The
+  vertex shader outputs the NDC delta of the vertex from the previous model-to-world and view-projection
+  constants; `c.xy` is a pixel shader constant (`c3`, or `c4` in `D85B...`, the register whose `zw` are
+  `(1/255, 1)`). 0 = nothing drawn; as a `R16G16_UNORM` view the value of "no motion" is 32769/65535.
+- **The game sets `c.xy` to 0**, so out of the box the texture holds 0.5 everywhere an object was drawn.
+- The composite uses the decoded value as the blur vector for object pixels (`* c18`) and the depth-based
+  camera vector (`* c17.xy`) elsewhere.
+
+**What the patch does**: forces `c.xy` to `gow2_object_mv_scale` (1) while the velocity pass draws, zeroes `c17.xy`
+and `c18.xy` of the composite (so the game's blur is not shown), patches one instruction in each velocity vertex
+shader at load time (`setp_gt r0._, -r0.x` becomes `-|r0.x|`: the test compares a world delta built from a
+camera-relative and an absolute position, so it dropped the velocity of about half the faces), notes the
+resolved texture like the depth texture, and the motion-vector compute pass samples it (nearest texel of the
+half-size target, `raw.x > 0` = valid) and replaces the camera vector. Bad shader hashes or layouts only log.
+
+**Result: not good enough to enable.** The velocity the game computes is not a reliable per-frame vector at
+this frame rate:
+
+| frame (RX turn) | camera-only dNDC.x at the NPC | game dNDC.x at the NPC | at Marcus (true ~0) |
+|---|---|---|---|
+| 144 fps, 4 of 8 frames | -0.016 .. -0.019 | exactly 0 | 0 |
+| 144 fps, the others | -0.015 .. -0.028 | 0.5 - 0.7 x of it, std as large as the mean | 0.001 - 0.009 |
+| 30 fps cap, 8 frames | -0.035 .. -0.040 | 0 in 3 frames, 0.3 - 0.6 x otherwise, patchy | 0.002 - 0.004 |
+
+The previous-frame constants (`c9..c12`, `c238..c241`) are the game's, updated per game tick; frames without a
+new tick give no velocity, and elsewhere the vector is a fraction of the render-frame motion and varies over one
+character. Marcus comes out right (about 0), a walking or standing NPC comes out wrong, which is worse for
+DLSS than the camera vectors on the NPC. Overriding `c238..c241` with the port's own previous camera would fix the
+time base for the camera part, but the previous model matrices stay tick-based, so Marcus would be wrong again;
+not attempted. A heuristic that uses the mask only for pixels near the camera (the player) is possible and not
+done. Bone animation is not in the vector at all (one skinning pass, previous bones missing), only the
+model-level transform.
+
+Costs: nothing measurable for the extra sampling; the velocity pass itself (11-20 draws at half size) and the
+composite's blur taps are the cost of turning `gow2_motion_blur` on (not measured here: `perf-run.ps1` needs the
+release build in `out\build\release`, which another session was using; the SDK `out\sdk` DLLs were not rebuilt).
+
+Dev tools added with it (dev build only, `GOW2_DEV_TOOLS=ON`): `gow2_dump.now` now also writes `f<k>_vel.bin`, and
+the dump files are written again (the readback map used a range that was larger than the buffer, so `*.bin`
+never appeared).
