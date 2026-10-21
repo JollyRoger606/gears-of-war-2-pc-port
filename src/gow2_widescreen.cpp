@@ -234,6 +234,12 @@ void PrepareWidescreen() {
     (void)rex::cvar::SetFlagByName("video_mode_height", std::to_string(h));
   REXLOG_INFO("WIDESCREEN gow2_widescreen '{}' -> aspect {:.4f}, back buffer {}x{}", REXCVAR_GET(gow2_widescreen),
               WidescreenAspect(), w, h);
+#ifdef _WIN32
+  // Wider than 1280 the game sets 12-bit EDRAM render target bases. The host render target path (AMD's default) emulates 4096
+  // tiles for that with SDK patch 0025; the GPU plugin registers the setting after this runs, so it goes in as the variable it
+  // reads then. The ROV path has the room anyway.
+  if (w > 1280 && !std::getenv("REX_RENDER_TARGET_VIRTUAL_EDRAM")) _putenv_s("REX_RENDER_TARGET_VIRTUAL_EDRAM", "true");
+#endif
 }
 
 int WidescreenMaxShadowResolution() {

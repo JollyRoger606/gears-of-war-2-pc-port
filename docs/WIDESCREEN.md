@@ -57,8 +57,13 @@ target path, which NVIDIA and Intel GPUs use by default, emulates 4096 tiles (20
 them, and a resolve of a target in the second 2048 tiles reads them through extra views of the second half (the resolve shaders only
 address 2048 tiles from the start of their view). 4096 tiles hold up to 2640x704.
 
-**Host render targets (`render_target_path_d3d12 = "rtv"`, the default on AMD) still emulate 2048 tiles** and show the artifact above 1280. On AMD set
-`render_target_path_d3d12 = "rov"` in `gow2.toml` for widescreen, or `gow2_widescreen = "off"`.
+**Host render targets (`render_target_path_d3d12 = "rtv"`, the default on AMD) emulate 4096 tiles too** (SDK patch `sdk/patches/0025-host-render-target-virtual-edram.patch`,
+`render_target_virtual_edram`, which the port turns on by itself when the picture is wider than 1280): the render target bases and the ownership map
+get a twelfth bit, the EDRAM buffer used for resolves is 20 MB, and a resolve of a target in the second 2048 tiles reads it through the same
+second-half views as the ROV path. Before that, this path wrapped those targets onto tile 0 and showed the artifact above 1280. It was checked
+on an NVIDIA card with `render_target_path_d3d12 = "rtv"` (hospital at 21:9 and chapters 4 and 6 at 21:9, the hospital at 16:9 with the setting on):
+the haze matches the ROV picture. **Not checked on an AMD card**: the path is the same Direct3D 12 code on every GPU, but nobody has run it on AMD hardware.
+`gow2_widescreen = "off"` and `render_target_virtual_edram = false` are the ways back.
 
 Wider than 1680 is still held at 1680: the width limit is now the game's own layout (2640 at most), not the EDRAM, but nothing wider
 was tested, and the shadow map has to keep shrinking as the scene grows.
