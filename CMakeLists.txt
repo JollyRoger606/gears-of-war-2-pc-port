@@ -84,11 +84,28 @@ if(WIN32)
         OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/assets/icon/gow2.ico)
 endif()
 
+# The XamInput, UTF-8 and crash guards patch Windows internals; on Linux the SDK serializes input
+# itself (patch 0062) and linux/gow2_linux_glue.cpp supplies the symbols gow2_app.h expects.
+if(NOT WIN32)
+    list(REMOVE_ITEM GOW2_SOURCES
+        src/gow2_xam_input_guard.cpp
+        src/gow2_utf8_guard.cpp
+        src/gow2_crash_watch.cpp)
+    list(APPEND GOW2_SOURCES linux/gow2_linux_glue.cpp)
+endif()
+
 add_executable(gow2 WIN32 ${GOW2_SOURCES})
 
 rexglue_setup_target(gow2 GPU_PLUGINS xenos)
 if(WIN32)
     target_link_libraries(gow2 PRIVATE winhttp shell32)
+endif()
+
+# The executable finds librexruntime.so through its $ORIGIN rpath, so it ships next to it.
+if(NOT WIN32)
+    find_library(GOW2_REXRUNTIME rexruntime PATHS ${CMAKE_PREFIX_PATH} PATH_SUFFIXES lib NO_DEFAULT_PATH REQUIRED)
+    add_custom_command(TARGET gow2 POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${GOW2_REXRUNTIME} $<TARGET_FILE_DIR:gow2>)
 endif()
 
 # Native renderer phase 0 (docs/NATIVE_RENDERER_STUDY.md): counting hooks on the PM4-emitting functions.

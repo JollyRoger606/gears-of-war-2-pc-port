@@ -22,7 +22,9 @@ struct Value {
   double number = 0;
   std::string text;
   std::vector<Value> items;
-  std::vector<std::pair<std::string, Value>> fields;
+  // Two vectors, not a vector of pairs: libstdc++ wants the pair complete, and Value is not yet.
+  std::vector<std::string> field_keys;
+  std::vector<Value> field_values;
 };
 
 bool IsSpace(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
@@ -142,7 +144,8 @@ class Reader {
       ++pos_;
       Value item;
       if (!ReadValue(&item, depth + 1)) return false;
-      value.fields.emplace_back(std::move(key.text), std::move(item));
+      value.field_keys.push_back(std::move(key.text));
+      value.field_values.push_back(std::move(item));
       SkipSpace();
       if (Peek() == ',') {
         ++pos_;
@@ -297,8 +300,8 @@ class Reader {
 };
 
 const Value* FindField(const Value& object, std::string_view key) {
-  for (const auto& field : object.fields) {
-    if (field.first == key) return &field.second;
+  for (size_t i = 0; i < object.field_keys.size(); ++i) {
+    if (object.field_keys[i] == key) return &object.field_values[i];
   }
   return nullptr;
 }

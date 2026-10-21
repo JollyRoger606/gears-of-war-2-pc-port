@@ -1,0 +1,56 @@
+diff --git a/src/core/utf8.cpp b/src/core/utf8.cpp
+index 7565c36..6f62232 100644
+--- a/src/core/utf8.cpp
++++ b/src/core/utf8.cpp
+@@ -21,7 +21,7 @@
+ #define UTF_CPP_CPLUSPLUS 201703L
+ #include <utf8.h>
+ 
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_LINUX
+ #include <atomic>
+ #include <iterator>
+ 
+@@ -35,12 +35,12 @@ namespace utfcpp = utf8;
+ using citer = std::string_view::const_iterator;
+ using utf8_citer = utfcpp::iterator<std::string_view::const_iterator>;
+ 
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_LINUX
+ // Guest content names are raw bytes and can hold invalid UTF-8. utfcpp throws on them, and on
+-// Android that exception unwinds through recompiled guest code and kernel exports into
++// Android and Linux that exception unwinds through recompiled guest code and kernel exports into
+ // std::terminate. So, as the gow2 port's Windows UTF-8 guard does for this same instantiation, an
+ // invalid, overlong, surrogate, out-of-range or truncated sequence decodes its lead byte as a
+-// one-byte code point and the decode moves one byte on. Android only; desktop keeps utfcpp's.
++// one-byte code point and the decode moves one byte on. Android and Linux only; Windows keeps utfcpp's.
+ namespace {
+ 
+ constexpr uint32_t kMaxLoggedUtf8Repairs = 24;
+@@ -123,7 +123,7 @@ utfchar32_t next<citer>(citer& it, citer end) {
+ }
+ 
+ }  // namespace utf8
+-#endif  // REX_PLATFORM_ANDROID
++#endif  // REX_PLATFORM_LINUX
+ 
+ namespace rex::string {
+ 
+diff --git a/src/input/input_system.cpp b/src/input/input_system.cpp
+index fd8f7d4..1eb28df 100644
+--- a/src/input/input_system.cpp
++++ b/src/input/input_system.cpp
+@@ -42,11 +42,11 @@ namespace {
+ // flag and never reads this value.
+ constexpr uint32_t kSyntheticOrdinal = UINT32_MAX;
+ 
+-#if REX_PLATFORM_ANDROID
++#if REX_PLATFORM_LINUX
+ // The guest polls input from several XThreads at once, and every GetState, GetCapabilities,
+ // SetState and GetKeystroke rebuilds devices_ in RefreshDevices. Unserialized, two threads resize
+ // and free the same vectors (the heap corruption the gow2 port's Windows XamInput guard stops by
+-// serializing the guest's XamInput calls). Android has no such guard, so one recursive lock is
++// serializing the guest's XamInput calls). Android and Linux have no such guard, so one recursive lock is
+ // held across every InputSystem entry point that reads or rebuilds the device list.
+ std::recursive_mutex& InputSystemLock() {
+   static std::recursive_mutex lock;

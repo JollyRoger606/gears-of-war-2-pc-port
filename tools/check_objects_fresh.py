@@ -42,6 +42,8 @@ def main(argv):
         src = os.path.join(gen, name)
         obj = os.path.join(objs, name + ".obj")
         if not os.path.exists(obj):
+            obj = os.path.join(objs, name + ".o")  # GCC/Clang object suffix off Windows
+        if not os.path.exists(obj):
             stale.append((name, "no object at all"))
             continue
         checked += 1

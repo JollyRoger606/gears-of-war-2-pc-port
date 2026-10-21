@@ -96,6 +96,10 @@ Instead of steps 2-3 you can copy the folder over USB from a PC, so that `defaul
 
 The settings menu is called Device Options on Android (the gear in the top-right corner). If the game closes unexpectedly, the next launch opens **Launch options** first: a few settings, a **GPU driver** choice (on Adreno, a Turnip .zip made for AdrenoTools in place of the phone's driver), **Safe mode** (no sparse GPU memory, 1x resolution, bilinear filter, the phone's driver), **Reset settings** and **Share last log**. To open it on purpose, long-press the app icon and choose **Launch options**. Status and known limits: [docs/ANDROID.md](docs/ANDROID.md).
 
+### Linux and Steam Deck (experimental)
+
+There is no download yet. The repository builds for Linux x64 (`linux/build.sh`, in a container) and the result reaches the title screen under a software Vulkan driver; it has not been run on a Steam Deck or any real hardware. Steps and limits: [docs/LINUX.md](docs/LINUX.md).
+
 ## Controls
 
 | Action | Key |
