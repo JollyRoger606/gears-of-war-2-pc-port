@@ -37,7 +37,7 @@ Leer en español: [README.es.md](README.es.md)
 - [x] Mouse aim through the game's own PC mouse axes, with no stick dead zone (`gow2_mouse_aim`, on by default)
 - [x] FSR 4 and FSR 3.1 temporal upscaling (`gow2_temporal`, `gow2_upscaler`; off by default). The release has no DLSS
 - [ ] Keyboard keys handled as on a PC (they still pass through an emulated controller)
-- [x] Keyboard prompts as keycap pictures that follow your keybinds and switch back to the pad's buttons while a controller is connected (`gow2_keycaps`; build the pack with `scripts/build-keycaps.ps1`, see [tools/keycaps](tools/keycaps/README.md))
+- [x] Keyboard prompts as keycap pictures that follow your keybinds and switch back to the pad's buttons while a controller is connected (`gow2_keycaps`; the game makes the pack from your own copy of the font by itself while you use the menus the first time, see [tools/keycaps](tools/keycaps/README.md))
 - [ ] Full campaign play-through
 - [x] System Link campaign co-op for up to four players (`gow2_coop_players`, off by default): four copies on one PC (loopback), and a PC with an Android phone on one LAN for two players, verified 2026-10-14 and 2026-10-15; Stage 2 (chapter changes, deaths, leave/rejoin, checkpoints, cinematics) verified with four copies on one PC on 2026-10-16; a phone and a PC on 0.2.0 joined one System Link lobby on 2026-10-16
 - [x] Internet play, experimental (`net_peers`, `net_public_address`, `net_allow_peers`): a phone on mobile data joined a PC-hosted campaign through ports opened by UPnP, verified 2026-10-15; a PC friend outside the network has not been tried yet

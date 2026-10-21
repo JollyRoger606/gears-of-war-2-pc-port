@@ -21,9 +21,20 @@ pack.py        lays the caps out in the free space of the two pages, renders the
 
 ## Using it
 
-`scripts/build-keycaps.ps1` does everything: it installs the Python packages, makes the game dump
-its two font pages (play to the Select Difficulty screen once), runs `pack.py` and puts the result
-in `textures\4D53082D\replace` next to `gow2.exe`. The pack holds game art: do not share it.
+Players need nothing: `gow2.exe` makes the pack itself (`gow2_keycaps_auto`, on by default). While the
+pack is missing it writes the game's textures to `textures\4D53082D\dump` as you use the menus; when the
+two font pages (title screen, Select Difficulty) are in, `src/gow2_keycap_compose.cpp` composes the
+pack: the page cells that keep the game's art are copied from your dump at 4x and the keycap artwork
+(`assets/keycaps/overlay0.png`, `overlay1.png`, shipped beside the exe) goes over them. The tutorial
+pictograms' keyboard base follows when the first level has dumped them; then the dump is turned off and,
+if it was empty before, cleared. The keycaps show from the next start; a new version of the port makes
+the pack again by itself. `scripts/build-keycaps.ps1` does that first run for you (plays the menus and
+chapter 1 by itself, about two minutes). No Python anywhere. The pack holds game art: do not share it.
+
+`pack.py` is the developer's tool: it lays out the caps and writes `src/gow2_keycap_layout.inc`
+(`--layout-only` needs no game data; it also writes the artwork PNGs and the table of cells to keep).
+Run it after changing the keys or the layout, commit what it writes, and the game takes it from there.
+With `--dump` and `--out` it still makes the pack the Python way, for comparison.
 
 The SVGs in `assets/keycaps/svg` are original artwork and can be used on their own.
 

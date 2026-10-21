@@ -30,8 +30,15 @@
 #include "gow2_engine_tick.h"
 #include "gow2_guest.h"
 #include "gow2_keycap_layout.inc"
+#include "gow2_keycap_compose.h"
 #include "gow2_keycaps.h"
 #include "gow2_prompt_scan.h"
+#include <rex/ui/image_decode.h>
+
+REXCVAR_DEFINE_BOOL(gow2_keycaps_auto, true, "input",
+                    "Make the keycap pack from your own copy of the game: the first runs write the button font's pages to "
+                    "textures\\4D53082D\\dump while you use the menus, then the pack is made and the keycaps show from the next "
+                    "start. Needs assets\\keycaps beside the exe (the release zip has it).");
 
 namespace rex::glue {
 namespace {
@@ -502,9 +509,142 @@ void PromptSwapTick(const PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
+namespace {
+
+// ---- making the pack in the game ------------------------------------------------------------------------------------
+// The pack holds the player's own font pages with the keycaps over them, so it is made on the player's PC. The dump of the
+// pages (texture_dump) is what the game writes while the menus are used; once the pages are in it, the pack is composed
+// (src/gow2_keycap_compose.cpp) and the dump is turned off again.
+
+struct AutoPack {
+  bool active = false;  // the dump is on and the pack is not complete
+  bool ours = false;    // the dump folder was empty when the dump was turned on: its other files may go
+  bool pages_built = false;
+  int failures = 0;
+  Clock::time_point next{};
+};
+
+AutoPack& AP() {
+  static AutoPack* a = new AutoPack;  // leaked: the tick may outlive static destruction
+  return *a;
+}
+
+keycap::PackPaths AutoPaths() {
+  const std::filesystem::path title = PackDir().parent_path();
+  return {title / "dump", PackDir(), title / "replace_kbd_base",
+          rex::filesystem::GetExecutableFolder() / "assets" / "keycaps"};
+}
+
+bool LoadPng(const std::filesystem::path& file, atlas::Image* out) {
+  std::ifstream f(file, std::ios::binary);
+  if (!f) return false;
+  const std::vector<uint8_t> bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+  int w = 0, h = 0;
+  std::vector<uint8_t> rgba = rex::ui::DecodeImageRGBA(bytes.data(), bytes.size(), w, h);
+  if (rgba.empty() || w <= 0 || h <= 0) return false;
+  out->width = w;
+  out->height = h;
+  out->rgba = std::move(rgba);
+  return true;
+}
+
+// The pages are in the pack and were made for this build's layout.
+bool PagesInPlace() {
+  std::error_code ec;
+  for (const char* hash : keycap::kPageHash)
+    if (!std::filesystem::exists(PackDir() / (std::string(hash) + ".dds"), ec)) return false;
+  std::ifstream id(PackDir() / "keycaps.id");
+  std::string installed;
+  std::getline(id, installed);
+  return installed == keycap::kLayoutId;
+}
+
+bool DumpHasFiles(const std::filesystem::path& dir) {
+  std::error_code ec;
+  for (std::filesystem::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec))
+    if (it->path().extension() == ".dds") return true;
+  return false;
+}
+
+void FinishAutoPack() {
+  AutoPack& a = AP();
+  a.active = false;
+  (void)rex::cvar::SetFlagByName("texture_dump", "false");
+  if (a.ours) {  // the dump holds every texture seen so far: keep the three the pack was made from
+    const keycap::PackPaths p = AutoPaths();
+    std::error_code ec;
+    for (std::filesystem::directory_iterator it(p.dump, ec), end; !ec && it != end; it.increment(ec)) {
+      const std::string name = it->path().filename().string();
+      bool keep = name.rfind(keycap::kAtlasHash, 0) == 0;
+      for (const char* hash : keycap::kPageHash) keep = keep || name.rfind(hash, 0) == 0;
+      if (!keep) std::filesystem::remove(it->path(), ec);
+    }
+  }
+}
+
+// Builds what the dump allows. True when the pack is complete.
+bool TryBuildPack() {
+  AutoPack& a = AP();
+  const keycap::PackStatus st = keycap::BuildPack(AutoPaths(), &LoadPng);
+  switch (st.result) {
+    case keycap::PackResult::kBuilt:
+      a.pages_built = true;
+      REXLOG_INFO("KEYCAPS pack made from your dump in {} ({}); keycaps show from the next start", PackDir().string(),
+                  st.atlas ? "font pages and tutorial pictograms" : "font pages; the tutorial pictograms follow when they are dumped");
+      return st.atlas;
+    case keycap::PackResult::kNeedsDump:
+      return false;
+    case keycap::PackResult::kNoOverlay:
+      REXLOG_WARN("KEYCAPS {}; the keycap pack is not made", st.note);
+      a.failures = 100;
+      return false;
+    default:
+      REXLOG_WARN("KEYCAPS {}", st.note);
+      ++a.failures;
+      return false;
+  }
+}
+
+void AutoPackTick(const PPCContext&, uint8_t*) {
+  AutoPack& a = AP();
+  if (!a.active) return;
+  const auto now = Clock::now();
+  if (now < a.next) return;
+  a.next = now + std::chrono::seconds(2);
+  const keycap::PackPaths p = AutoPaths();
+  const bool pages = keycap::DumpPresent(p.dump, keycap::kPageHash[0]) && keycap::DumpPresent(p.dump, keycap::kPageHash[1]);
+  const bool atlas_new = a.pages_built && keycap::DumpPresent(p.dump, keycap::kAtlasHash);
+  if ((pages && !a.pages_built) || atlas_new) {
+    if (TryBuildPack()) FinishAutoPack();
+  }
+  if (a.failures >= 5) {
+    REXLOG_WARN("KEYCAPS giving up on making the pack in this run");
+    FinishAutoPack();
+  }
+}
+
+[[maybe_unused]] const bool kAutoPackRegistered = (AddEngineTickListener(&AutoPackTick), true);
+
+// Before the GPU starts: the pack is made from the dump when it is there, else the dump is turned on.
+void MakeKeycapPackIfNeeded() {
+  if (!REXCVAR_GET(gow2_keycaps_auto) || !rex::cvar::Query<bool>("gow2_keycaps") || !PromptsFollowController()) return;
+  if (PagesInPlace() && VariantPresent()) return;
+  AutoPack& a = AP();
+  const keycap::PackPaths p = AutoPaths();
+  a.ours = !DumpHasFiles(p.dump);
+  if (TryBuildPack()) return;
+  if (a.failures >= 100) return;  // no artwork: nothing to wait for
+  if (!std::getenv("REX_TEXTURE_DUMP")) _putenv_s("REX_TEXTURE_DUMP", "true");
+  a.active = true;
+  REXLOG_INFO("KEYCAPS the pack is not made yet: the button font is dumped to {} while the menus are used", p.dump.string());
+}
+
+}  // namespace
+
 bool KeycapPackFilesReady() { return KeycapFilesPresent(); }
 
 void PrepareKeycapPack() {
+  MakeKeycapPackIfNeeded();
   if (!PromptsFollowController() || (!KeycapFilesPresent() && !VariantPresent())) return;
   // The pages are swapped in by the texture pack. The GPU plugin registers texture_replace after
   // this runs, so the setting goes in as the environment variable it reads when it does.

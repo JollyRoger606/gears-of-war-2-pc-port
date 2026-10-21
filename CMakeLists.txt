@@ -61,6 +61,7 @@ set(GOW2_SOURCES
     src/gow2_audio_volume.cpp
     src/gow2_prompt_scan.cpp
     src/gow2_keycaps.cpp
+    src/gow2_keycap_compose.cpp
     src/gow2_key_names.cpp
     src/gow2_native_bindings.cpp
     src/gow2_native_keys.cpp
@@ -162,6 +163,7 @@ add_executable(gow2_coalesced_text_test EXCLUDE_FROM_ALL tools/tests/coalesced_t
 add_executable(gow2_prompt_scan_test EXCLUDE_FROM_ALL tools/tests/prompt_scan_test.cpp src/gow2_prompt_scan.cpp)
 add_executable(gow2_keycaps_test EXCLUDE_FROM_ALL tools/tests/keycaps_test.cpp src/gow2_keycaps.cpp)
 add_executable(gow2_atlas_image_test EXCLUDE_FROM_ALL tools/tests/atlas_image_test.cpp src/gow2_atlas_image.cpp)
+add_executable(gow2_keycap_compose_test EXCLUDE_FROM_ALL tools/tests/keycap_compose_test.cpp src/gow2_keycap_compose.cpp src/gow2_atlas_image.cpp)
 add_executable(gow2_skip_key_test EXCLUDE_FROM_ALL tools/tests/skip_key_test.cpp)
 add_executable(gow2_widescreen_math_test EXCLUDE_FROM_ALL tools/tests/widescreen_math_test.cpp)
 add_executable(gow2_mouse_feel_test EXCLUDE_FROM_ALL tools/tests/mouse_feel_test.cpp)
@@ -169,7 +171,7 @@ add_executable(gow2_native_bindings_test EXCLUDE_FROM_ALL tools/tests/native_bin
     src/gow2_key_names.cpp src/gow2_native_bindings.cpp)
 foreach(_options_test gow2_toml_edit_test gow2_options_catalog_test gow2_options_model_test
         gow2_options_input_test gow2_options_values_test gow2_options_actions_test gow2_fps_cap_test
-        gow2_audio_volume_test gow2_coalesced_text_test gow2_prompt_scan_test gow2_keycaps_test gow2_native_bindings_test gow2_mouse_feel_test gow2_atlas_image_test gow2_skip_key_test gow2_widescreen_math_test)
+        gow2_audio_volume_test gow2_coalesced_text_test gow2_prompt_scan_test gow2_keycaps_test gow2_native_bindings_test gow2_mouse_feel_test gow2_atlas_image_test gow2_keycap_compose_test gow2_skip_key_test gow2_widescreen_math_test)
     target_include_directories(${_options_test} PRIVATE src)
 endforeach()
 
@@ -179,6 +181,15 @@ add_custom_command(TARGET gow2 POST_BUILD
             ${CMAKE_CURRENT_SOURCE_DIR}/config/gamecontrollerdb.txt
             $<TARGET_FILE_DIR:gow2>/gamecontrollerdb.txt
     COMMENT "Installing gamecontrollerdb.txt beside gow2.exe")
+
+# The keycap artwork the game composes the keycap pack from (src/gow2_keycap_pack.cpp).
+add_custom_command(TARGET gow2 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:gow2>/assets/keycaps
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_CURRENT_SOURCE_DIR}/assets/keycaps/overlay0.png
+            ${CMAKE_CURRENT_SOURCE_DIR}/assets/keycaps/overlay1.png
+            $<TARGET_FILE_DIR:gow2>/assets/keycaps
+    COMMENT "Installing the keycap artwork beside gow2.exe")
 
 # Default settings, read by the runtime from gow2.toml beside the exe.
 add_custom_command(TARGET gow2 POST_BUILD
