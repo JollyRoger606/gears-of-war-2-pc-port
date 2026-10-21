@@ -38,10 +38,11 @@ def test_every_entry_draws():
 def test_layout_fits_without_touching_the_glyphs_the_game_uses():
     info = pack.load_info()
     entries = keys.everything()
-    placed, prot = pack.layout(info, entries, 22, attempts=0)
+    placed, prot = pack.layout(info, entries, 22)
     forbidden = pack.FORBIDDEN
     assert len({p["char"] for p in placed}) == len(placed)
-    assert all(p["char"] not in prot and p["char"] not in forbidden for p in placed)
+    # the _blank* entries repoint characters the game keeps (space, tab...) at empty page space on purpose
+    assert all(p["char"] not in prot and p["char"] not in forbidden for p in placed if not p["id"].startswith("_blank"))
     occ = pack.Occupancy(info, prot)
     for p in placed:
         assert 0 <= p["u"] and p["u"] + p["w"] <= pack.PAGE and p["v"] + p["h"] <= pack.PAGE
@@ -52,7 +53,7 @@ def test_layout_fits_without_touching_the_glyphs_the_game_uses():
 
 def test_committed_include_matches_layout_id():
     info = pack.load_info()
-    placed, _ = pack.layout(info, keys.everything(), 22, attempts=0)
+    placed, _ = pack.layout(info, keys.everything(), 22)
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     text = open(os.path.join(root, "src", "gow2_keycap_layout.inc"), encoding="utf-8").read()
     assert re.search(r'kLayoutId = "([0-9a-f]{16})"', text).group(1) == pack.layout_id(placed, 22)
