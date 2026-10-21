@@ -7,7 +7,7 @@
 namespace rex::glue::keycap {
 
 constexpr int kCellHeight = 22;
-constexpr const char* kLayoutId = "0797c3e052a5b672";  // also in <pack>/keycaps.id
+constexpr const char* kLayoutId = "6a1eae09fb944110";  // also in <pack>/keycaps.id
 constexpr const char* kPageHash[2] = {"86bf4f7c0ec59721", "fcd9499c23c5ebe5"};
 
 // One entry per character that shows a keycap: its cell in the font (StartU, StartV, USize,
@@ -18,6 +18,8 @@ struct Cell {
   int32_t u, v, w, h, vo;
 };
 constexpr Cell kCells[] = {
+    {u'\x0009', 1, 249, 44, 6, 26, 0},  // _blank9
+    {u'\x0020', 1, 88, 54, 6, 26, 0},  // _blank32
     {u'\x0021', 1, 110, 218, 22, 22, 2},  // A
     {u'\x0022', 1, 160, 196, 22, 22, 2},  // B
     {u'\x0023', 0, 146, 223, 22, 22, 2},  // C
@@ -69,6 +71,7 @@ constexpr Cell kCells[] = {
     {u'\x007c', 0, 109, 162, 22, 22, 2},  // F13
     {u'\x007d', 1, 206, 174, 22, 22, 2},  // F14
     {u'\x007e', 0, 163, 109, 22, 22, 2},  // F15
+    {u'\x00a0', 1, 94, 54, 9, 26, 0},  // _blank160
     {u'\x00a1', 0, 220, 233, 22, 22, 2},  // F16
     {u'\x00a2', 1, 44, 179, 22, 22, 2},  // F17
     {u'\x00a3', 0, 26, 109, 22, 22, 2},  // F18
@@ -78,6 +81,7 @@ constexpr Cell kCells[] = {
     {u'\x00a7', 1, 66, 201, 22, 22, 2},  // F22
     {u'\x00aa', 1, 174, 130, 22, 22, 2},  // F23
     {u'\x00ab', 1, 0, 179, 22, 22, 2},  // F24
+    {u'\x00ad', 1, 247, 70, 9, 26, 0},  // _blank173
     {u'\x00ae', 1, 0, 135, 22, 22, 2},  // Backtick
     {u'\x00af', 1, 154, 218, 22, 22, 2},  // Minus
     {u'\x00b0', 0, 89, 109, 22, 22, 2},  // Plus
@@ -138,6 +142,9 @@ constexpr Cell kCells[] = {
     {u'\x00fa', 1, 196, 130, 22, 22, 2},  // IC_MOVE
     {u'\x00fb', 0, 200, 135, 22, 22, 2},  // IC_MOUSE
     {u'\x00fc', 1, 227, 44, 22, 22, 2},  // IC_UNKNOWN
+    {u'\x00fd', 1, 247, 96, 9, 26, 0},  // _blank253
+    {u'\x00fe', 1, 240, 122, 9, 26, 0},  // _blank254
+    {u'\x00ff', 1, 242, 148, 9, 26, 0},  // _blank255
 };
 
 // Key name (as written in keybind_* settings) or cluster/icon id -> character.
