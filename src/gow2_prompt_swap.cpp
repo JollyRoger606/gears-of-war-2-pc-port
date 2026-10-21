@@ -448,6 +448,8 @@ void PromptSwapTick(const PPCContext& ctx, uint8_t* base) {
 
 }  // namespace
 
+bool KeycapPackFilesReady() { return KeycapFilesPresent(); }
+
 void PrepareKeycapPack() {
   if (!PromptsFollowController() || (!KeycapFilesPresent() && !VariantPresent())) return;
   // The pages are swapped in by the texture pack. The GPU plugin registers texture_replace after

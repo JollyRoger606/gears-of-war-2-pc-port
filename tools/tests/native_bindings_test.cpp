@@ -27,6 +27,16 @@ int main() {
   // Windows virtual keys.
   Expect(std::string(keynames::EngineNameForVk('W')) == "W", "W");
   Expect(std::string(keynames::EngineNameForVk(0x20)) == "SpaceBar", "space");
+  {
+    const auto all = keynames::AllBindableEngineNames();
+    const auto has = [&](const char* n) { return std::find(all.begin(), all.end(), n) != all.end(); };
+    Expect(has("SpaceBar") && has("LeftShift") && has("RightShift") && has("LeftMouseButton") && has("W") && has("F12"),
+           "every key a keybind can name is listed, so its retail binding can go");
+    Expect(std::set<std::string>(all.begin(), all.end()).size() == all.size(), "each key is listed once");
+  }
+  Expect(std::string(keynames::EngineNameForVk(0x10)) == "LeftShift", "the window's Shift key");
+  Expect(std::string(keynames::EngineNameForVk(0x11)) == "LeftControl", "the window's Ctrl key");
+  Expect(std::string(keynames::EngineNameForVk(0x12)) == "LeftAlt", "the window's Alt key");
   Expect(std::string(keynames::EngineNameForVk('1')) == "One", "digit 1");
   Expect(std::string(keynames::EngineNameForVk(0x61)) == "NumPadOne", "numpad 1");
   Expect(std::string(keynames::EngineNameForVk(0x7B)) == "F12", "F12");
@@ -88,6 +98,39 @@ int main() {
              "(Name=\"Up\",Command=\"GBA_Grenades\",Control=False,Shift=True,Alt=False)", "ini value with a modifier");
   const auto keys = NativeBindingKeys(b);
   Expect(std::set<std::string>(keys.begin(), keys.end()).size() == keys.size(), "keys are unique");
+
+  // Live rebinding: the bundle was made with the defaults, the settings change afterwards.
+  settings.clear();
+  const auto baked = NativeKeyBindings(get);
+  using V = std::vector<std::string>;
+  Expect(RouteKey(baked, baked, "SpaceBar", false, false, false) == V{"SpaceBar"}, "unchanged key goes as it is");
+  Expect(RouteKey(baked, baked, "V", false, false, false) == V{"V"}, "second key of a list goes as it is");
+  Expect(RouteKey(baked, baked, "Tilde", false, false, false) == V{"Tilde"}, "a key nobody binds passes through");
+  Expect(RouteKey({}, baked, "Q", false, false, false) == V{"Q"}, "no bundle bindings: pass through");
+  settings["keybind_a"] = "X";
+  auto now = NativeKeyBindings(get);
+  Expect(RouteKey(baked, now, "X", false, false, false) == V{"SpaceBar"}, "new key goes as the old one");
+  Expect(RouteKey(baked, now, "SpaceBar", false, false, false).empty(), "old key sends nothing");
+  settings["keybind_a"] = "E";  // E was Use: both commands now sit on E
+  settings["keybind_x"] = "Space";  // and Use takes Space: a swap
+  now = NativeKeyBindings(get);
+  Expect(RouteKey(baked, now, "E", false, false, false) == V{"SpaceBar"}, "swap: E is Cover");
+  Expect(RouteKey(baked, now, "SpaceBar", false, false, false) == V{"E"}, "swap: Space is Use");
+  settings.clear();
+  settings["keybind_b"] = "V";  // the list "F,V" shrinks
+  now = NativeKeyBindings(get);
+  Expect(RouteKey(baked, now, "V", false, false, false) == V{"V"}, "kept alternative");
+  Expect(RouteKey(baked, now, "F", false, false, false).empty(), "dropped alternative sends nothing");
+  settings.clear();
+  settings["keybind_dpad_up"] = "Shift+Up";
+  now = NativeKeyBindings(get);
+  // The bare Up (look up) still fires with Shift held, as in the engine.
+  Expect(RouteKey(baked, now, "Up", true, false, false) == (V{"One", "Up"}), "modifier chord is found with shift held");
+  Expect(RouteKey(baked, now, "Up", false, false, false) == V{"Up"}, "chord not met: the key keeps its old use");
+  settings.clear();
+  settings["keybind_a"] = "Shift";
+  now = NativeKeyBindings(get);
+  Expect(RouteKey(baked, now, "RightShift", false, false, false) == V{"SpaceBar"}, "either shift key can be bound");
 
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

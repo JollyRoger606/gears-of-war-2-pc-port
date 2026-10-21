@@ -69,6 +69,37 @@ std::string BindingIniValue(const NativeBinding& b) {
   return v + ")";
 }
 
+std::vector<std::string> RouteKey(const std::vector<NativeBinding>& baked,
+                                  const std::vector<NativeBinding>& current, const std::string& key,
+                                  bool shift, bool control, bool alt) {
+  if (baked.empty()) return {key};
+  const auto same = [](const NativeBinding& a, const NativeBinding& b) {
+    return a.key == b.key && a.command == b.command && a.shift == b.shift &&
+           a.control == b.control && a.alt == b.alt;
+  };
+  std::vector<std::string> out;
+  const auto add = [&](const std::string& name) {
+    if (std::find(out.begin(), out.end(), name) == out.end()) out.push_back(name);
+  };
+  bool hit = false;
+  for (const NativeBinding& now : current) {
+    if (now.key != key || (now.shift && !shift) || (now.control && !control) || (now.alt && !alt))
+      continue;
+    hit = true;
+    if (std::any_of(baked.begin(), baked.end(), [&](const NativeBinding& b) { return same(b, now); })) {
+      add(key);
+      continue;
+    }
+    const auto carrier = std::find_if(baked.begin(), baked.end(), [&](const NativeBinding& b) {
+      return b.command == now.command && !b.shift && !b.control && !b.alt;
+    });
+    if (carrier != baked.end()) add(carrier->key);
+  }
+  if (!hit && std::none_of(baked.begin(), baked.end(), [&](const NativeBinding& b) { return b.key == key; }))
+    add(key);
+  return out;
+}
+
 std::vector<std::string> NativeBindingKeys(const std::vector<NativeBinding>& bindings) {
   std::vector<std::string> keys;
   for (const NativeBinding& b : bindings)

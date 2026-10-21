@@ -43,6 +43,13 @@ LINE_HEIGHT = 26          # every cell of the retail font is 26 tall
 FORBIDDEN = {ord(c) for c in "<>&\\"} | {160, 173}  # markup characters, no-break space, soft hyphen
 
 
+# Icons of the retail font that no string or script scan finds (the UI scenes draw them from packages that are
+# compressed), so their cells are not handed to a keycap: the new-item marker [!] of the War Journal (45), the check
+# mark (103), the rank chevrons and wings of the multiplayer screens (68-75) and the thin placeholder (91) the Horde lobby
+# draws in its empty player slots.
+KEEP_ICONS = {45, 91, 103} | set(range(68, 76))
+
+
 def load_info() -> dict:
     with open(os.path.join(HERE, "font_info.json"), encoding="utf-8") as f:
         return json.load(f)
@@ -51,6 +58,7 @@ def load_info() -> dict:
 def protected_chars(info: dict) -> set[int]:
     prot = {int(c) for c in info["used_in_bundles"]} | {int(c) for c in info["used_in_scripts"]}
     prot |= set(info["art"]["1"])  # page 1 holds the progress spinner; it has no strings to scan
+    prot |= KEEP_ICONS
     return prot
 
 

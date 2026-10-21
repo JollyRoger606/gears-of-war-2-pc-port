@@ -246,8 +246,10 @@ class Gow2App : public rex::ReXApp {
   // Runs from OnPreSetup: OnConfigurePaths comes before gow2.toml is loaded and before logging,
   // and the overrides must be live before the runtime mounts the game folder.
   void PrepareCoalesced() {
-    const rex::glue::CoalescedResult coalesced = rex::glue::PrepareCoalescedOverrides(
-        game_data_root_, cache_root_, rex::glue::CoalescedOptionsFromCvars());
+    rex::glue::CoalescedOptions options = rex::glue::CoalescedOptionsFromCvars();
+    rex::glue::RememberBakedBindings(options.native_bindings);
+    const rex::glue::CoalescedResult coalesced =
+        rex::glue::PrepareCoalescedOverrides(game_data_root_, cache_root_, options);
 #ifdef _WIN32
     _putenv_s("GOW2_VFS_OVERRIDES", coalesced.overrides.c_str());
 #else

@@ -98,7 +98,7 @@ Defaults keep the original game and crossplay working.
 | CAS sharpness | `present_cas_additional_sharpness` | 0 ... 1 | restart | both |
 | Dithering | `present_dither` | on, off | restart | both |
 | Anisotropic filtering | `anisotropic_override` | game default, off, 1x ... 16x | next level | both |
-| Texture cache | `texture_cache_memory_limit_soft` + `texture_cache_memory_limit_hard` | 384 MB, 1 GB, 2 GB, 4 GB | now | both |
+| Texture cache | `texture_cache_memory_limit_soft` + `texture_cache_memory_limit_hard` | 384 MB, 1 GB, 2 GB, 4 GB, 6 GB, 8 GB | now | both |
 | Character lighting fix | `gow2_black_shading_fix` | on, off | restart | both |
 | Bigger texture pool | `gow2_texture_streaming_fix` | on, off | restart | both |
 | 16x filtering patch | `gow2_aniso16` | on, off | restart | both |
@@ -121,13 +121,20 @@ Defaults keep the original game and crossplay working.
 | Aim assist with the mouse | `gow2_mouse_aim_assist` | on, off | now | both |
 | Button prompts | `gow2_prompts` | automatic, keyboard, controller | restart | both |
 | Keycap pictures | `gow2_keycaps` | on, off | restart | Windows |
+| Keyboard in menus | `gow2_native_menus` | on, off | restart | Windows |
+| Mouse feel | `gow2_mouse_feel` | off, light, original, heavy, custom | now | both |
 | Controller look dead zone | `pad_right_stick_deadzone` | 0 ... 0.9 | now | both |
 | Key bindings | opens the page below | | now | both |
 | Controller layout | info | in the game's own Options | now | both |
 
 The Key bindings page holds one row per action (`keybind_*`, 24 rows).
-Accept, then press the new key. Default restores the original keys. Menu
-prompts update after a restart.
+Accept, then press the new key. Default restores the original keys. Open it
+with F10 during a level: a new key works as soon as the menu closes. The game
+itself keeps the bindings it was started with, so the port sends each key as
+the key the game still binds to the same action (`RouteKey`,
+`src/gow2_native_bindings.cpp`). One limit: an action that was bound to a
+key combination (`Shift+Up`) at start cannot move to another key until the
+next start. Menu prompts update after a restart.
 
 ## Touch (Android)
 

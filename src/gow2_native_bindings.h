@@ -28,4 +28,15 @@ std::string BindingIniValue(const NativeBinding& binding);
 // The engine key names the bindings use, for removing the game's own debug bindings of them.
 std::vector<std::string> NativeBindingKeys(const std::vector<NativeBinding>& bindings);
 
+// Live rebinding. The bundle's bindings (`baked`) are fixed when the game starts, so a key changed
+// later in the options is routed instead: the engine key to send for `key` pressed with the
+// modifiers held is a key the bundle binds to the same command as `current` (the settings now).
+// A key the bundle binds but `current` no longer does sends nothing; a key neither knows passes
+// through. With no `baked` the key passes through.
+// shortcut: the carrier must be a bare key of the bundle; a command the bundle binds only with a
+// modifier cannot be moved to another key until the next start.
+std::vector<std::string> RouteKey(const std::vector<NativeBinding>& baked,
+                                  const std::vector<NativeBinding>& current, const std::string& key,
+                                  bool shift, bool control, bool alt);
+
 }  // namespace rex::glue
