@@ -535,6 +535,15 @@ keycap::PackPaths AutoPaths() {
           rex::filesystem::GetExecutableFolder() / "assets" / "keycaps"};
 }
 
+void SetEnvDefault(const char* name, const char* value) {
+  if (std::getenv(name)) return;
+#ifdef _WIN32
+  _putenv_s(name, value);
+#else
+  setenv(name, value, 0);
+#endif
+}
+
 bool LoadPng(const std::filesystem::path& file, atlas::Image* out) {
   std::ifstream f(file, std::ios::binary);
   if (!f) return false;
@@ -634,7 +643,7 @@ void MakeKeycapPackIfNeeded() {
   a.ours = !DumpHasFiles(p.dump);
   if (TryBuildPack()) return;
   if (a.failures >= 100) return;  // no artwork: nothing to wait for
-  if (!std::getenv("REX_TEXTURE_DUMP")) _putenv_s("REX_TEXTURE_DUMP", "true");
+  SetEnvDefault("REX_TEXTURE_DUMP", "true");
   a.active = true;
   REXLOG_INFO("KEYCAPS the pack is not made yet: the button font is dumped to {} while the menus are used", p.dump.string());
 }
