@@ -65,6 +65,7 @@ set(GOW2_SOURCES
     src/gow2_frame_stats.cpp
     src/gow2_prompt_scan.cpp
     src/gow2_keycaps.cpp
+    src/gow2_keycap_compose.cpp
     src/gow2_atlas_image.cpp
     src/gow2_prompt_swap.cpp
 )
@@ -176,6 +177,15 @@ add_custom_command(TARGET gow2 POST_BUILD
             ${CMAKE_CURRENT_SOURCE_DIR}/config/gamecontrollerdb.txt
             $<TARGET_FILE_DIR:gow2>/gamecontrollerdb.txt
     COMMENT "Installing gamecontrollerdb.txt beside gow2.exe")
+
+# The keycap artwork the game composes the keycap pack from (src/gow2_keycap_compose.cpp).
+add_custom_command(TARGET gow2 POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory $<TARGET_FILE_DIR:gow2>/assets/keycaps
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+            ${CMAKE_CURRENT_SOURCE_DIR}/assets/keycaps/overlay0.png
+            ${CMAKE_CURRENT_SOURCE_DIR}/assets/keycaps/overlay1.png
+            $<TARGET_FILE_DIR:gow2>/assets/keycaps
+    COMMENT "Installing the keycap artwork beside gow2.exe")
 
 # Default settings, read by the runtime from gow2.toml beside the exe.
 add_custom_command(TARGET gow2 POST_BUILD

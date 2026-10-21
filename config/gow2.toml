@@ -103,6 +103,8 @@ gow2_prompts = "auto"
 # Show the keys as keycap pictures (the pack that scripts/build-keycaps.ps1 puts in
 # textures/4D53082D/replace) instead of text such as [Space].
 gow2_keycaps = true
+# Makes the keycap pack from your own copy of the game: the first runs write the button font to textures\4D53082D\dump while you use the menus, then the pack is made and the keycaps show from the next start.
+# gow2_keycaps_auto = true
 
 keybind_lstick_up = "W"
 keybind_lstick_down = "S"

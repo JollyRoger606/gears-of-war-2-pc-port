@@ -89,6 +89,13 @@ function Copy-BuildBinaries([string]$FromDir, [string]$StageDir) {
         }
         Copy-Item -Force $src (Join-Path $StageDir $name)
     }
+    # The keycap artwork the game makes the keycap pack from on the player's PC (src/gow2_keycap_compose.cpp).
+    $art = Join-Path $FromDir 'assets\keycaps'
+    foreach ($name in @('overlay0.png', 'overlay1.png')) {
+        if (-not (Test-Path (Join-Path $art $name))) { Fail "Required file missing in BuildDir: $art\$name" }
+    }
+    New-Item -ItemType Directory -Force -Path (Join-Path $StageDir 'assets\keycaps') | Out-Null
+    Copy-Item -Force (Join-Path $art 'overlay*.png') (Join-Path $StageDir 'assets\keycaps')
 }
 
 function Copy-SdkOverlay([string]$Dir, [string]$StageDir) {
