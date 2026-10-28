@@ -1,0 +1,13 @@
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -127,6 +127,9 @@
+                       "swap); empty is off")
+     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+ #endif
++
++// Defined in graphics/command_processor.cpp; used by every Vulkan build, not only Android's.
++REXCVAR_DECLARE(bool, gpu_vertex_buffer_state_skip);
+ 
+ namespace rex::graphics::vulkan {
+ 

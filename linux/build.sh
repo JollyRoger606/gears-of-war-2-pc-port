@@ -39,6 +39,11 @@ fi
 
 echo "== game build"
 cd "$SRC"
+# generated/ is not in the repository: the Linux rexglue recompiles game/default.xex into it first.
+if [ ! -f generated/rexglue.cmake ]; then
+  mkdir -p out/logs
+  "$SDK_INSTALL/bin/rexglue" --log-file out/logs/codegen.log codegen gow2_manifest.toml
+fi
 cmake -S . -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$SDK_INSTALL" \
   -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 # The codegen patcher can rewrite generated/ during the first build; a second pass sees the patched tree.
