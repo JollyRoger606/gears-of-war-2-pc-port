@@ -33,6 +33,7 @@
 #include "gow2_options_actions.h"
 #include "gow2_options_overlay.h"
 #include "gow2_save_dir.h"
+#include "gow2_perf_hud.h"
 #include "gow2_sha_table.h"
 #include "gow2_utf8_guard.h"
 #include "gow2_xam_input_guard.h"
@@ -475,6 +476,7 @@ class Gow2App : public rex::ReXApp {
     const bool touch_controls = touch_ != nullptr;
 #else
     const bool touch_controls = false;
+    perf_hud_ = rex::glue::CreatePerfHud(drawer);
 #endif
     options_overlay_ = rex::glue::options::CreateOptionsOverlay(drawer, options_paths_, touch_controls);
   }
@@ -494,6 +496,7 @@ class Gow2App : public rex::ReXApp {
     rex::glue::options::ClosePcOptionsForShutdown();
     CloseHostPortsBeforeExit();
     options_overlay_.reset();
+    perf_hud_.reset();
 #if defined(__ANDROID__)
     touch_overlay_.reset();
 #endif
@@ -506,6 +509,7 @@ class Gow2App : public rex::ReXApp {
  private:
   rex::glue::options::GamePaths options_paths_;
   std::unique_ptr<rex::ui::ImGuiDialog> options_overlay_;
+  std::unique_ptr<rex::ui::ImGuiDialog> perf_hud_;
   std::filesystem::path game_data_root_;
   std::filesystem::path cache_root_;
   std::vector<rex::glue::HashSecEntry> coalesced_hashes_;

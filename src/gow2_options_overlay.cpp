@@ -1208,6 +1208,8 @@ ImFont* LoadFont(ImFontAtlas* atlas, const char* path) {
 
 }
 
+ImFont* OptionsFont() { return g_regular; }
+
 void AddOptionsFonts(ImFontAtlas* atlas) {
   if (!atlas) return;
 #ifdef _WIN32

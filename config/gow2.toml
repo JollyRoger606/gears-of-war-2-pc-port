@@ -51,6 +51,9 @@ vsync = true
 gow2_unlock_fps = true
 # Frame rate limit while the frame rate is unlocked (0 = no limit). Takes effect at once.
 gow2_fps_cap = 144
+# Performance overlay, top-left; F9 cycles it. 1 = one line (fps, 1% low, frame time), 2 = the panel
+# (also GPU time, what limits the frame rate, the slow frames and what the renderer did in them).
+# gow2_perf_hud = 0
 
 # ---------- Audio ----------
 # Master volume in percent (0-100). Takes effect at once.

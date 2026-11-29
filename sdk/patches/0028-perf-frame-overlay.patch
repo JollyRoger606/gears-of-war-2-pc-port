@@ -1,0 +1,249 @@
+diff --git a/include/rex/graphics/d3d12/perf_frames.h b/include/rex/graphics/d3d12/perf_frames.h
+index 44c3a65..2c9da21 100644
+--- a/include/rex/graphics/d3d12/perf_frames.h
++++ b/include/rex/graphics/d3d12/perf_frames.h
+@@ -3,8 +3,10 @@
+  * @brief       Per-frame performance log (CSV): CPU pacing, GPU time from timestamp queries, and
+  *              what the frame did (draws, skipped draws, pipelines, uploads).
+  *
+- * Off unless the perf_frame_csv cvar names a file. One row per guest frame (per swap), written when
+- * the GPU has finished the frame. Header only. Used by the D3D12 command processor.
++ * Off unless the perf_frame_csv cvar names a file or perf_frame_overlay is on. One row per guest
++ * frame (per swap), written when the GPU has finished the frame; the same rows are kept in a small
++ * ring that a game's overlay reads through rex_perf_recent_frames. Header only. Used by the D3D12
++ * command processor.
+  */
+ #pragma once
+ 
+@@ -12,6 +14,7 @@
+ #include <chrono>
+ #include <cstdint>
+ #include <cstdio>
++#include <mutex>
+ #include <string>
+ 
+ #include <rex/cvar.h>
+@@ -19,6 +22,7 @@
+ #include <rex/ui/d3d12/d3d12_util.h>
+ 
+ REXCVAR_DECLARE(std::string, perf_frame_csv);
++REXCVAR_DECLARE(bool, perf_frame_overlay);
+ 
+ namespace rex::graphics::perf {
+ 
+@@ -39,6 +43,51 @@ inline FrameCounters& Counters() {
+   return counters;
+ }
+ 
++// A finished frame as rex_perf_recent_frames hands it out. Plain layout: the game is built against
++// the stock SDK and finds the reader by name, so this struct is the whole interface. -1 = not measured.
++struct RecentFrame {
++  uint64_t sequence;        // 1, 2, 3...: lets a reader ask for what it has not seen yet
++  int64_t frame_us;         // time since the previous frame closed
++  int64_t gpu_span_us;      // GPU time from the frame's first submission to its last
++  int64_t gpu_idle_us;      // GPU time between the previous frame's end and this one's start
++  uint64_t fence_wait_us;   // CPU time blocked waiting for the GPU
++  uint32_t draws, draws_skipped, pipelines, shaders, texture_loads, texture_kb, shared_memory_kb;
++  uint32_t submissions;
++};
++
++class RecentFrames {
++ public:
++  static constexpr uint32_t kCapacity = 512;
++
++  void Push(RecentFrame frame) {
++    std::lock_guard<std::mutex> lock(mutex_);
++    frame.sequence = ++pushed_;
++    ring_[(pushed_ - 1) % kCapacity] = frame;
++  }
++
++  // Copies the frames after `after_sequence`, oldest first, the newest `max` of them at most.
++  uint32_t CopyAfter(uint64_t after_sequence, RecentFrame* out, uint32_t max) {
++    std::lock_guard<std::mutex> lock(mutex_);
++    uint64_t first = pushed_ > kCapacity ? pushed_ - kCapacity : 0;
++    if (after_sequence > first) first = after_sequence;
++    if (first >= pushed_) return 0;
++    if (pushed_ - first > max) first = pushed_ - max;
++    uint32_t count = 0;
++    for (uint64_t i = first; i < pushed_; ++i) out[count++] = ring_[i % kCapacity];
++    return count;
++  }
++
++ private:
++  std::mutex mutex_;
++  uint64_t pushed_ = 0;
++  RecentFrame ring_[kCapacity] = {};
++};
++
++inline RecentFrames& Recent() {
++  static RecentFrames recent;
++  return recent;
++}
++
+ inline int64_t SteadyUs() {
+   return std::chrono::duration_cast<std::chrono::microseconds>(
+              std::chrono::steady_clock::now().time_since_epoch())
+@@ -53,12 +102,15 @@ class PerfFrameRecorder {
+  public:
+   ~PerfFrameRecorder() { Shutdown(); }
+ 
+-  bool enabled() const { return file_ != nullptr; }
++  // Recording: a CSV is open, or the overlay switch is on (it can change while the game runs).
++  bool enabled() const { return file_ != nullptr || REXCVAR_GET(perf_frame_overlay); }
+ 
+-  // Opens the CSV named by perf_frame_csv and makes the GPU timers. Does nothing (and costs
+-  // nothing per frame) when the cvar is empty.
++  // Opens the CSV named by perf_frame_csv. The GPU timers are made with the first recorded frame,
++  // so with the cvar empty and the overlay off this costs nothing per frame.
+   void Initialize(ID3D12Device* device, ID3D12CommandQueue* queue) {
+     Shutdown();
++    device_ = device;
++    queue_ = queue;
+     const std::string path = REXCVAR_GET(perf_frame_csv);
+     if (path.empty()) return;
+     file_ = std::fopen(path.c_str(), "wb");
+@@ -70,7 +122,15 @@ class PerfFrameRecorder {
+         "frame,wall_ms,cpu_interval_us,gpu_span_us,gpu_idle_us,fence_wait_us,submissions,draws,"
+         "draws_skipped,pipelines,shaders,texture_loads,texture_kb,shared_memory_kb\n",
+         file_);
+-    queue_ = queue;
++    recording_ = true;  // the CSV starts with the first frame
++    start_us_ = perf::SteadyUs();
++    REXLOG_INFO("perf: per-frame log to {}", path);
++  }
++
++  void MakeGpuTimers() {
++    timers_tried_ = true;
++    ID3D12Device* device = device_;
++    if (!device) return;
+     if (queue_ && SUCCEEDED(queue_->GetTimestampFrequency(&frequency_)) && frequency_ != 0) {
+       D3D12_QUERY_HEAP_DESC heap_desc = {};
+       heap_desc.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+@@ -99,8 +159,7 @@ class PerfFrameRecorder {
+       gpu_timing_ = ok;
+       if (!ok) REXLOG_WARN("perf: GPU timestamps unavailable; GPU columns will be -1");
+     }
+-    start_us_ = perf::SteadyUs();
+-    REXLOG_INFO("perf: per-frame log to {} (GPU timing {})", path, gpu_timing_ ? "on" : "off");
++    REXLOG_INFO("perf: frame recording on (GPU timing {})", gpu_timing_ ? "on" : "off");
+   }
+ 
+   void Shutdown() {
+@@ -116,12 +175,16 @@ class PerfFrameRecorder {
+     if (readback_) { readback_->Release(); readback_ = nullptr; }
+     if (heap_) { heap_->Release(); heap_ = nullptr; }
+     gpu_timing_ = false;
++    timers_tried_ = false;
++    recording_ = false;
+     queue_ = nullptr;
++    device_ = nullptr;
+   }
+ 
+   // A submission of the open frame is about to be executed on the queue.
+   void OnSubmission() {
+-    if (!file_) return;
++    if (!enabled()) return;
++    if (!timers_tried_) MakeGpuTimers();
+     ++submissions_;
+     if (gpu_timing_ && !begun_) {
+       slot_ = frame_counter_ % kSlots;
+@@ -136,8 +199,21 @@ class PerfFrameRecorder {
+   // The last submission of the frame has just been executed; `fence_value` is what will be
+   // signaled right after.
+   void OnFrameClosed(uint64_t fence_value) {
+-    if (!file_) return;
++    if (!enabled()) {
++      recording_ = false;
++      return;
++    }
+     const int64_t now = perf::SteadyUs();
++    if (!recording_) {
++      // The overlay was just turned on: the counters hold everything since it was last off, and
++      // there is no previous frame to measure from. Start with the next frame.
++      recording_ = true;
++      DrainCounters();
++      last_close_us_ = now;
++      submissions_ = 0;
++      begun_ = false;
++      return;
++    }
+     Pending record;
+     record.used = true;
+     record.fence_value = fence_value;
+@@ -171,7 +247,7 @@ class PerfFrameRecorder {
+ 
+   // The fence reached `completed`: write every frame the GPU has finished.
+   void OnSubmissionCompleted(uint64_t completed) {
+-    if (!file_) return;
++    if (!gpu_timing_) return;
+     for (uint32_t i = 0; i < kSlots; ++i) {
+       Pending& p = pending_[i];
+       if (!p.used || !p.timed || p.fence_value > completed) continue;
+@@ -190,7 +266,7 @@ class PerfFrameRecorder {
+       Write(p, span_us, idle_us);
+       p.used = false;
+     }
+-    if (++flush_counter_ % 120 == 0) std::fflush(file_);
++    if (file_ && ++flush_counter_ % 120 == 0) std::fflush(file_);
+   }
+ 
+  private:
+@@ -223,7 +299,24 @@ class PerfFrameRecorder {
+ 
+   void FlushUntimed(const Pending& p) { Write(p, -1, -1); }
+ 
++  static void DrainCounters() {
++    auto& c = perf::Counters();
++    c.draws.exchange(0);
++    c.draws_skipped.exchange(0);
++    c.pipelines.exchange(0);
++    c.shaders.exchange(0);
++    c.texture_loads.exchange(0);
++    c.texture_kb.exchange(0);
++    c.shared_memory_kb.exchange(0);
++    c.fence_wait_us.exchange(0);
++  }
++
+   void Write(const Pending& p, int64_t span_us, int64_t idle_us) {
++    perf::Recent().Push({0, p.cpu_interval_us, span_us, idle_us, p.fence_wait_us, uint32_t(p.draws),
++                         uint32_t(p.draws_skipped), uint32_t(p.pipelines), uint32_t(p.shaders),
++                         uint32_t(p.texture_loads), uint32_t(p.texture_kb),
++                         uint32_t(p.shared_memory_kb), p.submissions});
++    if (!file_) return;
+     std::fprintf(file_,
+                  "%llu,%lld,%lld,%lld,%lld,%llu,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n",
+                  (unsigned long long)p.frame, (long long)p.wall_ms, (long long)p.cpu_interval_us,
+@@ -235,6 +328,9 @@ class PerfFrameRecorder {
+   }
+ 
+   std::FILE* file_ = nullptr;
++  ID3D12Device* device_ = nullptr;
++  bool timers_tried_ = false;
++  bool recording_ = false;
+   ID3D12CommandQueue* queue_ = nullptr;
+   ID3D12QueryHeap* heap_ = nullptr;
+   ID3D12Resource* readback_ = nullptr;
+diff --git a/src/graphics/d3d12/command_processor.cpp b/src/graphics/d3d12/command_processor.cpp
+index 8f8aa17..52a0c0a 100644
+--- a/src/graphics/d3d12/command_processor.cpp
++++ b/src/graphics/d3d12/command_processor.cpp
+@@ -46,6 +46,19 @@ REXCVAR_DEFINE_BOOL(d3d12_readback_resolve, false, "GPU/D3D12",
+                     "Read render-to-texture results on the CPU")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ 
++REXCVAR_DEFINE_BOOL(perf_frame_overlay, false, "GPU/D3D12",
++                    "Keep the last frames' timings (frame time, GPU time, pipelines, texture "
++                    "loads) for a game's performance overlay to read. Can change while running")
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
++
++// The game's performance overlay reads the finished frames here. It is built against the stock SDK,
++// so it finds this by name in rexgpu-xenos.dll; `out` is an array of rex::graphics::perf::RecentFrame.
++extern "C" __declspec(dllexport) uint32_t rex_perf_recent_frames(uint64_t after_sequence,
++                                                                 void* out, uint32_t max) {
++  return rex::graphics::perf::Recent().CopyAfter(
++      after_sequence, static_cast<rex::graphics::perf::RecentFrame*>(out), max);
++}
++
+ REXCVAR_DEFINE_STRING(perf_frame_csv, "", "GPU/D3D12",
+                       "Write one CSV row per guest frame (CPU interval, GPU time from timestamp "
+                       "queries, draws, skipped draws, pipelines created, uploads) to this file. "
