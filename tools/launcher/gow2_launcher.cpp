@@ -11,6 +11,12 @@
 #ifndef LAUNCH_NR
 #error define LAUNCH_NR (0 or 1)
 #endif
+// LAUNCH_UPSTREAM 1: the copy in the "upstream" folder next to the launcher, whose SDK DLLs carry the
+// patches of sdk/patches-upstream on top of ours. It gets this folder's gow2.toml (copied at every
+// start, so settings changed while it runs are not kept) and this folder's texture packs.
+#ifndef LAUNCH_UPSTREAM
+#define LAUNCH_UPSTREAM 0
+#endif
 
 #include <windows.h>
 
@@ -57,12 +63,20 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   wchar_t self[MAX_PATH * 2] = {};
   GetModuleFileNameW(nullptr, self, MAX_PATH * 2);
   const std::wstring dir = DirOf(self);
-  const std::wstring exe = dir + L"\\gow2.exe";
+#if LAUNCH_UPSTREAM
+  const std::wstring run_dir = dir + L"\\upstream";
+#else
+  const std::wstring run_dir = dir;
+#endif
+  const std::wstring exe = run_dir + L"\\gow2.exe";
   if (!Exists(exe)) {
-    MessageBoxW(nullptr, (L"gow2.exe was not found next to this launcher:\n" + dir).c_str(), L"Gears of War 2",
+    MessageBoxW(nullptr, (L"gow2.exe was not found here:\n" + run_dir).c_str(), L"Gears of War 2",
                 MB_ICONERROR);
     return 1;
   }
+#if LAUNCH_UPSTREAM
+  CopyFileW((dir + L"\\gow2.toml").c_str(), (run_dir + L"\\gow2.toml").c_str(), FALSE);
+#endif
 #if LAUNCH_NR
   if (!Exists(dir + L"\\nvngx_dlssnr.dll")) {
     MessageBoxW(nullptr,
@@ -81,6 +95,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 #if LAUNCH_NR
   cmd += L" --gow2_temporal=true --gow2_upscaler=dlss --gow2_nr=true --gow2_nr_scale=0.5";
 #endif
+#if LAUNCH_UPSTREAM
+  cmd += L" \"--texture_pack_dir=" + dir + L"\\textures\"";
+#endif
   if (forwarded.find(L"game_data_root") == std::wstring::npos) {
     const std::wstring data = FindGameData(dir);
     if (!data.empty()) cmd += L" \"--game_data_root=" + data + L"\"";
@@ -89,7 +106,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
   STARTUPINFOW si = {sizeof si};
   PROCESS_INFORMATION pi = {};
-  if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, dir.c_str(), &si, &pi)) {
+  if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, run_dir.c_str(), &si, &pi)) {
     MessageBoxW(nullptr, (L"Could not start " + exe).c_str(), L"Gears of War 2", MB_ICONERROR);
     return 1;
   }
