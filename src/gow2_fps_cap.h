@@ -15,7 +15,11 @@ class FramePacer {
       last_cap_ = 0;
       return 0;
     }
+#if GOW2_UPSTREAM_TRIAL
+    const int64_t period = PeriodNanos(cap);
+#else
     const int64_t period = 1000000000LL / cap;
+#endif
     if (!has_deadline_ || cap != last_cap_) {
       last_cap_ = cap;
       deadline_ = now_ns + period;
@@ -27,6 +31,20 @@ class FramePacer {
       deadline_ += period;
       return sleep;
     }
+#if GOW2_UPSTREAM_TRIAL
+    // Upstream's pacing: a late frame restarts the clock instead of being caught up.
+    deadline_ = now_ns + period;
+    return 0;
+  }
+
+  void RecordFrameStart(int64_t now_ns) {
+    if (has_deadline_) deadline_ = now_ns + PeriodNanos(last_cap_);
+  }
+
+ private:
+  static int64_t PeriodNanos(int cap) { return (1000000000LL + cap - 1) / cap; }
+
+#else
     if (now_ns > deadline_ + period) {
       // Too far behind to catch up without a burst, so restart the clock.
       deadline_ = now_ns + period;
@@ -39,9 +57,14 @@ class FramePacer {
   }
 
  private:
+#endif
   int64_t deadline_ = 0;
   int last_cap_ = 0;
   bool has_deadline_ = false;
 };
+
+#if GOW2_UPSTREAM_TRIAL
+void BulkSleepNanos(int64_t nanos);
+#endif
 
 }  // namespace rex::glue

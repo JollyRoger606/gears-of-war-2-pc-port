@@ -17,7 +17,10 @@
   README there) two more are built, GoW2_PerfPatch_NoNR_Upstream.exe and
   GoW2_NoPerfPatch_NoNR_Upstream.exe: they start the copy of the game in the "upstream" folder
   next to gow2.exe, which this script fills (gow2.exe, its DLLs with those two replaced, assets).
-  That copy gets the main gow2.toml at every start and reads the main texture packs.
+  That copy gets the main gow2.toml at every start; its "textures" folder is a junction to the main one
+  (the keycap pack is looked for next to the exe before any setting could say otherwise). With
+  gow2_upstream.exe built (cmake --build <dir> --target gow2_upstream: upstream's game-side changes
+  too) that is the exe the copy gets.
   Extra arguments given to a launcher go on to gow2.exe. The game folder is found as a "game-data"
   folder up to five levels above the launcher, else gow2.exe asks for it as usual.
 
@@ -50,6 +53,12 @@ if (Test-Path (Join-Path $upstreamSdk 'rexruntime.dll')) {
     New-Item -ItemType Directory -Force $up | Out-Null
     Get-ChildItem $OutDir -File | Where-Object { $_.Name -eq 'gow2.exe' -or $_.Name -eq 'gamecontrollerdb.txt' -or $_.Extension -eq '.dll' } |
         Copy-Item -Destination $up -Force
+    $trialExe = Join-Path $OutDir 'gow2_upstream.exe'
+    if (Test-Path $trialExe) { Copy-Item $trialExe (Join-Path $up 'gow2.exe') -Force }
+    $upTextures = Join-Path $up 'textures'
+    if (-not (Test-Path $upTextures) -and (Test-Path (Join-Path $OutDir 'textures'))) {
+        New-Item -ItemType Junction -Path $upTextures -Target (Join-Path $OutDir 'textures') | Out-Null
+    }
     Copy-Item (Join-Path $upstreamSdk 'rexruntime.dll'), (Join-Path $upstreamSdk 'rexgpu-xenos.dll') $up -Force
     if (Test-Path (Join-Path $OutDir 'assets')) { Copy-Item (Join-Path $OutDir 'assets') $up -Recurse -Force }
     $variants += @{ Name = 'GoW2_PerfPatch_NoNR_Upstream';   Perf = 1; Nr = 0; Upstream = 1 }

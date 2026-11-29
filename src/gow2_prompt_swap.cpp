@@ -519,6 +519,7 @@ namespace {
 struct AutoPack {
   bool active = false;  // the dump is on and the pack is not complete
   bool ours = false;    // the dump folder was empty when the dump was turned on: its other files may go
+  std::filesystem::path dump;  // that folder; texture_pack_dir is not registered yet at that point and can move it
   bool pages_built = false;
   int failures = 0;
   Clock::time_point next{};
@@ -579,8 +580,10 @@ void FinishAutoPack() {
   AutoPack& a = AP();
   a.active = false;
   (void)rex::cvar::SetFlagByName("texture_dump", "false");
-  if (a.ours) {  // the dump holds every texture seen so far: keep the three the pack was made from
-    const keycap::PackPaths p = AutoPaths();
+  const keycap::PackPaths p = AutoPaths();
+  // Only the folder that was seen empty is cleaned: with texture_pack_dir set, the folder known now
+  // is the player's own dump, full of textures this code never looked at.
+  if (a.ours && p.dump == a.dump) {  // the dump holds every texture seen so far: keep the three the pack was made from
     std::error_code ec;
     for (std::filesystem::directory_iterator it(p.dump, ec), end; !ec && it != end; it.increment(ec)) {
       const std::string name = it->path().filename().string();
@@ -641,6 +644,7 @@ void MakeKeycapPackIfNeeded() {
   AutoPack& a = AP();
   const keycap::PackPaths p = AutoPaths();
   a.ours = !DumpHasFiles(p.dump);
+  a.dump = p.dump;
   if (TryBuildPack()) return;
   if (a.failures >= 100) return;  // no artwork: nothing to wait for
   SetEnvDefault("REX_TEXTURE_DUMP", "true");

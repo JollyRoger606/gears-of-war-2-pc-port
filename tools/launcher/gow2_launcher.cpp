@@ -13,7 +13,7 @@
 #endif
 // LAUNCH_UPSTREAM 1: the copy in the "upstream" folder next to the launcher, whose SDK DLLs carry the
 // patches of sdk/patches-upstream on top of ours. It gets this folder's gow2.toml (copied at every
-// start, so settings changed while it runs are not kept) and this folder's texture packs.
+// start, so settings changed while it runs are not kept); its "textures" folder is a junction to this one's.
 #ifndef LAUNCH_UPSTREAM
 #define LAUNCH_UPSTREAM 0
 #endif
@@ -94,9 +94,6 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 #endif
 #if LAUNCH_NR
   cmd += L" --gow2_temporal=true --gow2_upscaler=dlss --gow2_nr=true --gow2_nr_scale=0.5";
-#endif
-#if LAUNCH_UPSTREAM
-  cmd += L" \"--texture_pack_dir=" + dir + L"\\textures\"";
 #endif
   if (forwarded.find(L"game_data_root") == std::wstring::npos) {
     const std::wstring data = FindGameData(dir);

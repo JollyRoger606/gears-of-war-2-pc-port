@@ -27,18 +27,20 @@ REXCVAR_DEFINE_INT32(gow2_fps_cap, 0, "Display",
     .range(0, 1000);
 
 namespace rex::glue {
+#if !GOW2_UPSTREAM_TRIAL
 namespace {
-
-int64_t SteadyNowNanos() {
-  return std::chrono::duration_cast<std::chrono::nanoseconds>(
-             std::chrono::steady_clock::now().time_since_epoch())
-      .count();
-}
+#endif
 
 void BulkSleepNanos(int64_t nanos) {
 #ifdef _WIN32
+#if GOW2_UPSTREAM_TRIAL
+  // The engine's queued-work thread sleeps here too (gow2_idle_worker.cpp): one timer per thread.
+  thread_local HANDLE timer = nullptr;
+  thread_local bool tried = false;
+#else
   static HANDLE timer = nullptr;
   static bool tried = false;
+#endif
   if (!tried) {
     tried = true;
     timer = CreateWaitableTimerExW(nullptr, nullptr, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
@@ -48,9 +50,14 @@ void BulkSleepNanos(int64_t nanos) {
     LARGE_INTEGER due;
     due.QuadPart = -(nanos / 100);
     if (due.QuadPart == 0) return;
+#if GOW2_UPSTREAM_TRIAL
+    if (SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE) &&
+        WaitForSingleObject(timer, INFINITE) == WAIT_OBJECT_0) return;
+#else
     SetWaitableTimer(timer, &due, 0, nullptr, nullptr, FALSE);
     WaitForSingleObject(timer, INFINITE);
     return;
+#endif
   }
   const DWORD ms = static_cast<DWORD>(nanos / 1000000);
   if (ms > 0) Sleep(ms);
@@ -62,11 +69,23 @@ void BulkSleepNanos(int64_t nanos) {
 #endif
 }
 
+#if GOW2_UPSTREAM_TRIAL
+namespace {
+#endif
+
+int64_t SteadyNowNanos() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+
 void PreciseSleepNanos(int64_t nanos) {
   if (nanos <= 0) return;
+#if !GOW2_UPSTREAM_TRIAL
   // A bad clock must not freeze the game.
   constexpr int64_t kMax = 100000000;
   if (nanos > kMax) nanos = kMax;
+#endif
   constexpr int64_t kSpin = 500000;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::nanoseconds(nanos);
   if (nanos > kSpin) BulkSleepNanos(nanos - kSpin);
@@ -93,6 +112,9 @@ void FpsCapTick(const PPCContext& ctx, uint8_t* base) {
     REXLOG_INFO("FPSCAP limit {} fps", cap);
   }
   PreciseSleepNanos(pacer.SleepNanos(SteadyNowNanos(), cap));
+#if GOW2_UPSTREAM_TRIAL
+  pacer.RecordFrameStart(SteadyNowNanos());
+#endif
 }
 
 [[maybe_unused]] const bool kFpsCapRegistered = (AddEngineTickListener(&FpsCapTick), true);

@@ -282,3 +282,19 @@ add_custom_command(TARGET gow2 POST_BUILD
             ${CMAKE_BINARY_DIR}/CMakeFiles/gow2_recomp.dir/generated/default
     COMMENT "Checking that no patched source is newer than its object"
     VERBATIM)
+
+# The upstream-trial executable (scripts/build-launchers.ps1 puts it in upstream/ for the
+# GoW2_*_Upstream launchers): the same sources and the same recompiled objects as gow2, built with
+# GOW2_UPSTREAM_TRIAL so the game-side changes taken from upstream for comparison are compiled in
+# (the limiter pacing and the Tab/console fix behind that define, and the idle engine worker).
+# Not part of the default build: cmake --build <dir> --target gow2_upstream.
+get_target_property(_gow2_sources gow2 SOURCES)
+add_executable(gow2_upstream WIN32 EXCLUDE_FROM_ALL ${_gow2_sources} src/gow2_idle_worker.cpp)
+foreach(_property LINK_LIBRARIES INCLUDE_DIRECTORIES COMPILE_OPTIONS COMPILE_DEFINITIONS LINK_OPTIONS)
+    get_target_property(_value gow2 ${_property})
+    if(_value)
+        set_property(TARGET gow2_upstream PROPERTY ${_property} ${_value})
+    endif()
+endforeach()
+target_compile_definitions(gow2_upstream PRIVATE GOW2_UPSTREAM_TRIAL=1)
+add_dependencies(gow2_upstream gow2_codegen)

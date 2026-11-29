@@ -67,6 +67,10 @@ function Initialize-SdkSource([string]$sdk, [string]$marker, [string]$patchDir) 
     # A half-prepared tree must not pass for a prepared one.
     if (Test-Path $marker) { Remove-Item $marker -Force }
     Reset-SdkSource $sdk
+    # verify-sdk-patch.ps1's record of what it applied is void after the reset; left behind, its next
+    # run would "take it out" again and silently remove a patch that is in the series by now.
+    $verifyApplied = Join-Path (Split-Path $marker) 'verify-applied.patch'
+    if (Test-Path $verifyApplied) { Remove-Item $verifyApplied -Force }
     Install-SdkPatches $sdk $patchFiles
     Set-Content -Path $marker -Value $stamp -Encoding ascii
     return $true

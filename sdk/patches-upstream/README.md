@@ -16,6 +16,20 @@ them: `GoW2_PerfPatch_NoNR_Upstream.exe` and `GoW2_NoPerfPatch_NoNR_Upstream.exe
 | `0079-timer-queue-sleeps.patch` | The timer queue thread sleeps until the next timer instead of spinning. Without the unit test's CMake registration (our test list differs); the test file is there, unbuilt. |
 | `0087-command-processor-draw-allocations.patch` | Two per-draw costs of the GPU command thread removed. Unchanged. |
 
+The copy in `upstream\` also gets its own executable when `gow2_upstream.exe` is built
+(`cmake --build out\build\release --target gow2_upstream`): the same sources and recompiled objects
+as `gow2.exe`, compiled with `GOW2_UPSTREAM_TRIAL`, which adds upstream's game-side changes:
+
+| Upstream commit | What it does |
+|---|---|
+| `de8366b` (limiter part) | Frame limiter pacing: a late frame restarts the clock instead of being caught up, the period is rounded up, the sleep's result is checked. |
+| `136d18c` | `gow2_idle_worker_sleep` (default on): the engine's queued-work thread sleeps 1 ms when idle instead of spinning on a core (`src/gow2_idle_worker.cpp`, only in this target). |
+| `9228234` | Tab and Tilde no longer open the engine console (Tab is the Back key). The Coalesced cache is rebuilt whenever the other executable ran last. |
+
+Left out: the Game quality settings group (`f816596`, 885 lines across the options catalog, model and
+Coalesced edits, which have diverged here) and the VRR cap (`08b00a9`, builds on a refresh-rate cap
+feature we do not have).
+
 Building the DLLs: apply the four patches to an rexglue-sdk worktree that holds our series, run
 `scripts\verify-sdk-patch.ps1 -Worktree <worktree>`, copy `rexruntime.dll` and `rexgpu-xenos.dll`
 from `out\sdk-build\rexglue-sdk\out\win-amd64\Release` to `out\sdk-upstream`, then take the
