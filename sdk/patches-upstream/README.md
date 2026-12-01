@@ -23,7 +23,7 @@ as `gow2.exe`, compiled with `GOW2_UPSTREAM_TRIAL`, which adds upstream's game-s
 | Upstream commit | What it does |
 |---|---|
 | `de8366b` (limiter part) | Frame limiter pacing: a late frame restarts the clock instead of being caught up, the period is rounded up, the sleep's result is checked. |
-| `136d18c` | `gow2_idle_worker_sleep` (default on): the engine's queued-work thread sleeps 1 ms when idle instead of spinning on a core (`src/gow2_idle_worker.cpp`, only in this target). |
+| `136d18c` | `gow2_idle_worker_sleep`: the engine's queued-work thread sleeps 1 ms when idle instead of spinning on a core (`src/gow2_idle_worker.cpp`, only in this target). **Default off here** (upstream: on): `scripts\perf-run.ps1 -Scene outdoor_assault` at `resolution_scale = 1` on 2026-12-01 gave 70.9 fps with it (GPU 68 % busy, the frame waiting on that thread) against 120.0 without and 117.5 for the main exe; the hospital scene showed no difference (140 against 138). |
 | `9228234` | Tab and Tilde no longer open the engine console (Tab is the Back key). The Coalesced cache is rebuilt whenever the other executable ran last. |
 
 Left out: the Game quality settings group (`f816596`, 885 lines across the options catalog, model and

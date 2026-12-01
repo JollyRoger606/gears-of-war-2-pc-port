@@ -9,7 +9,9 @@
 #include <rex/logging.h>
 #include <rex/ppc.h>
 
-REXCVAR_DEFINE_BOOL(gow2_idle_worker_sleep, true, "GameFixes",
+// Off here (upstream ships it on): measured on 2026-12-01 in outdoor_assault at resolution_scale 1,
+// 70.9 fps with it against 120.0 without (scripts\perf-run.ps1), the frame waiting on this thread.
+REXCVAR_DEFINE_BOOL(gow2_idle_worker_sleep, false, "GameFixes",
                     "Idle worker: the engine's queued-work thread sleeps 1 ms when its queue is "
                     "empty instead of yielding in a loop, which used a whole CPU core. Takes "
                     "effect at once.");
