@@ -17,7 +17,7 @@
   README there) two more are built, GoW2_PerfPatch_NoNR_Upstream.exe and
   GoW2_NoPerfPatch_NoNR_Upstream.exe: they start the copy of the game in the "upstream" folder
   next to gow2.exe, which this script fills (gow2.exe, its DLLs with those two replaced, assets).
-  That copy gets the main gow2.toml at every start; its "textures" folder is a junction to the main one
+  That copy shares the settings (at every start the newer gow2.toml of the two replaces the other); its "textures" folder is a junction to the main one
   (the keycap pack is looked for next to the exe before any setting could say otherwise). With
   gow2_upstream.exe built (cmake --build <dir> --target gow2_upstream: upstream's game-side changes
   too) that is the exe the copy gets.

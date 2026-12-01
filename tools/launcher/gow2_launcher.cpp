@@ -12,8 +12,9 @@
 #error define LAUNCH_NR (0 or 1)
 #endif
 // LAUNCH_UPSTREAM 1: the copy in the "upstream" folder next to the launcher, whose SDK DLLs carry the
-// patches of sdk/patches-upstream on top of ours. It gets this folder's gow2.toml (copied at every
-// start, so settings changed while it runs are not kept); its "textures" folder is a junction to this one's.
+// patches of sdk/patches-upstream on top of ours. It shares this folder's settings: at every start the
+// newer of the two gow2.toml files replaces the other, so a change saved in either build reaches both.
+// Its "textures" folder is a junction to this one's.
 #ifndef LAUNCH_UPSTREAM
 #define LAUNCH_UPSTREAM 0
 #endif
@@ -25,6 +26,20 @@
 namespace {
 
 bool Exists(const std::wstring& path) { return GetFileAttributesW(path.c_str()) != INVALID_FILE_ATTRIBUTES; }
+
+// Last write time, zero when the file is not there.
+ULONGLONG WrittenAt(const std::wstring& path) {
+  WIN32_FILE_ATTRIBUTE_DATA data = {};
+  if (!GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &data)) return 0;
+  return (ULONGLONG(data.ftLastWriteTime.dwHighDateTime) << 32) | data.ftLastWriteTime.dwLowDateTime;
+}
+
+// The newer of the two files replaces the other (a missing one counts as oldest).
+void SyncNewest(const std::wstring& a, const std::wstring& b) {
+  const ULONGLONG ta = WrittenAt(a), tb = WrittenAt(b);
+  if (ta > tb) CopyFileW(a.c_str(), b.c_str(), FALSE);
+  if (tb > ta) CopyFileW(b.c_str(), a.c_str(), FALSE);
+}
 
 std::wstring DirOf(const std::wstring& path) {
   const size_t cut = path.find_last_of(L"\\/");
@@ -75,7 +90,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     return 1;
   }
 #if LAUNCH_UPSTREAM
-  CopyFileW((dir + L"\\gow2.toml").c_str(), (run_dir + L"\\gow2.toml").c_str(), FALSE);
+  SyncNewest(dir + L"\\gow2.toml", run_dir + L"\\gow2.toml");
 #endif
 #if LAUNCH_NR
   if (!Exists(dir + L"\\nvngx_dlssnr.dll")) {
