@@ -72,7 +72,9 @@ void ToastTick(const PPCContext& ctx, uint8_t* base) {
   (void)ctx;
   static ToastState st;
   const float limit = float(std::clamp(REXCVAR_GET(gow2_toast_seconds), 0.0, 30.0));
-  if (st.scene == 0 || (st.counter % 120) == 0) {
+  // Now and then, not every tick: the search touches every object (about 4 ms), so a scene that is
+  // known is only checked to still be one.
+  if ((st.counter % 120) == 0 && !GuestObjectIsA(base, st.scene, "GearUIScene_Toast")) {
     const uint32_t found = FindGuestObject(base, "GearUIScene_Toast", true);
     if (found != st.scene) st.written = -1.0f;
     st.scene = found;

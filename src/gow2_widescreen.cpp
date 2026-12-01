@@ -166,29 +166,37 @@ void FixUiProjectionTick(const PPCContext& ctx, uint8_t* base) {
 // the engine resolve the new value.
 void WidenUiImagesTick(const PPCContext& ctx, uint8_t* base) {
   (void)ctx;
-  static uint32_t counter = 0;
   static std::unordered_map<uint32_t, bool> is_image;  // class pointer -> class is UIImage
   const int width = WidescreenBackBufferWidth();
   if (width <= 1280 || !REXCVAR_GET(gow2_ui_widen)) return;
-  // Widgets appear when a scene opens: walk when the object table grew, and now and then for reused slots.
+  // Widgets appear when a scene opens: the whole table is walked when it grew, and for reused slots a
+  // 120th of it per tick. Touching every object costs about 4 ms, which as one walk every 120 ticks was
+  // a slow frame every 0.8 s.
   static uint32_t last_count = 0;
+  static uint32_t cursor = 0;
   const uint32_t table = guest::LoadU32(base, kGObjObjects + 4);
-  const bool periodic = (counter++ % 120) == 0;
-  if (table == last_count && !periodic) return;
+  const bool grew = table != last_count;
   last_count = table;
   auto walk = [&] {
     const uint32_t objects = guest::LoadU32(base, kGObjObjects);
     const uint32_t count = guest::LoadU32(base, kGObjObjects + 4);
     if (objects == 0 || count > kMaxObjects) return;
-    for (uint32_t i = 0; i < count; ++i) {
+    uint32_t begin = 0, end = count;
+    if (!grew) {
+      begin = cursor < count ? cursor : 0;
+      end = std::min(count, begin + count / 120 + 1);
+      cursor = end;
+    }
+    for (uint32_t i = begin; i < end; ++i) {
       const uint32_t object = guest::LoadU32(base, objects + 4 * i);
       if (object == 0) continue;
+      // The two floats first: almost no object passes them, and this walk runs whenever the object
+      // table changes size, which in a fight is most frames (a class lookup per object cost milliseconds).
+      if (FloatAt(base, object + 68) != 1280.0f || FloatAt(base, object + 60) != 0.0f) continue;
       const uint32_t cls = guest::LoadU32(base, object + kObjClass);
       auto it = is_image.find(cls);
       if (it == is_image.end()) it = is_image.emplace(cls, ClassNameOf(base, object) == "UIImage").first;
-      if (!it->second || FloatAt(base, object + 68) != 1280.0f ||
-          FloatAt(base, object + 60) != 0.0f)
-        continue;
+      if (!it->second) continue;
       StoreFloat(base, object + 68, float(width));
       guest::StoreU8(base, object + 82, 1);
       static std::atomic<int> logged{0};
@@ -264,15 +272,35 @@ double WidescreenHalfFov(double half_fov, int site) {
 }
 
 uint32_t FindGuestObject(const uint8_t* base, const char* class_name, bool scene_only) {
+  // The class object found by the last search (the callers are engine ticks asking for one class): with it
+  // a search compares one pointer per object. Spelling out the class name of each of the table's some
+  // hundred thousand objects took about 10 ms per call, a hash lookup per object still 5.
+  static std::string known_name;
+  static uint32_t known_cls = 0;
   uint32_t found = 0;
   auto walk = [&] {
     const uint32_t objects = guest::LoadU32(base, kGObjObjects);
     const uint32_t count = guest::LoadU32(base, kGObjObjects + 4);
     if (objects == 0 || count > kMaxObjects) return;
+    if (known_name != class_name || known_cls == 0 ||
+        NameText(base, guest::LoadU32(base, known_cls + kObjNameIndex)) != class_name) {
+      // Not known, or the class was unloaded and its memory reused: look the class up by name, each
+      // class spelled out once.
+      known_name = class_name;
+      known_cls = 0;
+      std::unordered_map<uint32_t, bool> seen;
+      for (uint32_t i = 0; i < count && known_cls == 0; ++i) {
+        const uint32_t object = guest::LoadU32(base, objects + 4 * i);
+        if (object == 0) continue;
+        const uint32_t cls = guest::LoadU32(base, object + kObjClass);
+        if (cls == 0 || !seen.emplace(cls, true).second) continue;
+        if (NameText(base, guest::LoadU32(base, cls + kObjNameIndex)) == class_name) known_cls = cls;
+      }
+      if (known_cls == 0) return;
+    }
     for (uint32_t i = 0; i < count && found == 0; ++i) {
       const uint32_t object = guest::LoadU32(base, objects + 4 * i);
-      if (object == 0) continue;
-      if (ClassNameOf(base, object) != class_name) continue;
+      if (object == 0 || guest::LoadU32(base, object + kObjClass) != known_cls) continue;
       if (ObjectName(base, object).rfind("Default__", 0) == 0) continue;
       if (scene_only && guest::LoadU32(base, object + 424) == 0) continue;
       found = object;
@@ -280,6 +308,12 @@ uint32_t FindGuestObject(const uint8_t* base, const char* class_name, bool scene
   };
   (void)guest_call::Guarded(walk);
   return found;
+}
+
+bool GuestObjectIsA(const uint8_t* base, uint32_t object, const char* class_name) {
+  bool is = false;
+  auto check = [&] { is = object != 0 && ClassNameOf(base, object) == class_name; };
+  return guest_call::Guarded(check) && is;
 }
 
 std::string DevAlert(const PPCContext& ctx, uint8_t* base, uint32_t type, uint32_t id) {

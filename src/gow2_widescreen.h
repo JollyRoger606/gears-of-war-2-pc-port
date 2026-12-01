@@ -39,6 +39,8 @@ std::string DevAlert(const PPCContext& ctx, uint8_t* base, uint32_t type, uint32
 // The first live (not Default__) guest object whose class is exactly class_name and, when scene_only is set,
 // that has a scene client (offset 424), or 0.
 uint32_t FindGuestObject(const uint8_t* base, const char* class_name, bool scene_only);
+// Whether a guest object (as found earlier) still is of that class: the cheap check between searches.
+bool GuestObjectIsA(const uint8_t* base, uint32_t object, const char* class_name);
 
 // A one-paragraph description of the viewport sizes and camera aspect values the game uses now.
 std::string ViewInfo(const PPCContext& ctx, uint8_t* base);
