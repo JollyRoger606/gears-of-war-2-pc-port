@@ -1,0 +1,288 @@
+diff --git a/include/rex/graphics/d3d12/perf_frames.h b/include/rex/graphics/d3d12/perf_frames.h
+index 2c9da21..ccb4af1 100644
+--- a/include/rex/graphics/d3d12/perf_frames.h
++++ b/include/rex/graphics/d3d12/perf_frames.h
+@@ -18,6 +18,7 @@
+ #include <string>
+ 
+ #include <rex/cvar.h>
++#include <rex/graphics/perf_counters.h>
+ #include <rex/logging.h>
+ #include <rex/ui/d3d12/d3d12_util.h>
+ 
+@@ -26,23 +27,6 @@ REXCVAR_DECLARE(bool, perf_frame_overlay);
+ 
+ namespace rex::graphics::perf {
+ 
+-// Totals since the last frame closed; any thread may add.
+-struct FrameCounters {
+-  std::atomic<uint64_t> draws{0};
+-  std::atomic<uint64_t> draws_skipped{0};  // dropped: the pipeline was still being built
+-  std::atomic<uint64_t> pipelines{0};      // D3D12 pipeline states created
+-  std::atomic<uint64_t> shaders{0};        // shader translations
+-  std::atomic<uint64_t> texture_loads{0};
+-  std::atomic<uint64_t> texture_kb{0};     // guest bytes of those textures
+-  std::atomic<uint64_t> shared_memory_kb{0};  // guest memory uploaded to the GPU
+-  std::atomic<uint64_t> fence_wait_us{0};  // CPU time blocked waiting for the GPU
+-};
+-
+-inline FrameCounters& Counters() {
+-  static FrameCounters counters;
+-  return counters;
+-}
+-
+ // A finished frame as rex_perf_recent_frames hands it out. Plain layout: the game is built against
+ // the stock SDK and finds the reader by name, so this struct is the whole interface. -1 = not measured.
+ struct RecentFrame {
+@@ -88,12 +72,6 @@ inline RecentFrames& Recent() {
+   return recent;
+ }
+ 
+-inline int64_t SteadyUs() {
+-  return std::chrono::duration_cast<std::chrono::microseconds>(
+-             std::chrono::steady_clock::now().time_since_epoch())
+-      .count();
+-}
+-
+ }  // namespace rex::graphics::perf
+ 
+ namespace rex::graphics::d3d12 {
+@@ -120,7 +98,9 @@ class PerfFrameRecorder {
+     }
+     std::fputs(
+         "frame,wall_ms,cpu_interval_us,gpu_span_us,gpu_idle_us,fence_wait_us,submissions,draws,"
+-        "draws_skipped,pipelines,shaders,texture_loads,texture_kb,shared_memory_kb\n",
++        "draws_skipped,pipelines,shaders,texture_loads,texture_kb,shared_memory_kb,"
++        "texture_load_us,upload_us,gpu_thread_idle_us,cpu_invalidations,cpu_invalidated_kb,"
++        "cpu_invalidation_max_kb,watches_fired,gpu_written_kb\n",
+         file_);
+     recording_ = true;  // the CSV starts with the first frame
+     start_us_ = perf::SteadyUs();
+@@ -232,6 +212,14 @@ class PerfFrameRecorder {
+     record.texture_kb = c.texture_kb.exchange(0);
+     record.shared_memory_kb = c.shared_memory_kb.exchange(0);
+     record.fence_wait_us = c.fence_wait_us.exchange(0);
++    record.texture_load_us = c.texture_load_us.exchange(0);
++    record.upload_us = c.upload_us.exchange(0);
++    record.gpu_thread_idle_us = c.gpu_thread_idle_us.exchange(0);
++    record.cpu_invalidations = c.cpu_invalidations.exchange(0);
++    record.cpu_invalidated_kb = c.cpu_invalidated_kb.exchange(0);
++    record.cpu_invalidation_max_kb = c.cpu_invalidation_max_kb.exchange(0);
++    record.watches_fired = c.watches_fired.exchange(0);
++    record.gpu_written_kb = c.gpu_written_kb.exchange(0);
+     record.timed = gpu_timing_ && begun_;
+     if (record.timed) Stamp(slot_ * 2 + 1, /*resolve=*/true);
+     if (record.timed) {
+@@ -280,6 +268,9 @@ class PerfFrameRecorder {
+     uint32_t submissions = 0;
+     uint64_t draws = 0, draws_skipped = 0, pipelines = 0, shaders = 0, texture_loads = 0,
+              texture_kb = 0, shared_memory_kb = 0, fence_wait_us = 0;
++    uint64_t texture_load_us = 0, upload_us = 0, gpu_thread_idle_us = 0, cpu_invalidations = 0,
++             cpu_invalidated_kb = 0, cpu_invalidation_max_kb = 0, watches_fired = 0,
++             gpu_written_kb = 0;
+   };
+ 
+   void Stamp(uint32_t query, bool resolve) {
+@@ -309,6 +300,14 @@ class PerfFrameRecorder {
+     c.texture_kb.exchange(0);
+     c.shared_memory_kb.exchange(0);
+     c.fence_wait_us.exchange(0);
++    c.texture_load_us.exchange(0);
++    c.upload_us.exchange(0);
++    c.gpu_thread_idle_us.exchange(0);
++    c.cpu_invalidations.exchange(0);
++    c.cpu_invalidated_kb.exchange(0);
++    c.cpu_invalidation_max_kb.exchange(0);
++    c.watches_fired.exchange(0);
++    c.gpu_written_kb.exchange(0);
+   }
+ 
+   void Write(const Pending& p, int64_t span_us, int64_t idle_us) {
+@@ -318,13 +317,18 @@ class PerfFrameRecorder {
+                          uint32_t(p.shared_memory_kb), p.submissions});
+     if (!file_) return;
+     std::fprintf(file_,
+-                 "%llu,%lld,%lld,%lld,%lld,%llu,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n",
++                 "%llu,%lld,%lld,%lld,%lld,%llu,%u,%llu,%llu,%llu,%llu,%llu,%llu,%llu,"
++                 "%llu,%llu,%llu,%llu,%llu,%llu,%llu,%llu\n",
+                  (unsigned long long)p.frame, (long long)p.wall_ms, (long long)p.cpu_interval_us,
+                  (long long)span_us, (long long)idle_us, (unsigned long long)p.fence_wait_us,
+                  p.submissions, (unsigned long long)p.draws, (unsigned long long)p.draws_skipped,
+                  (unsigned long long)p.pipelines, (unsigned long long)p.shaders,
+                  (unsigned long long)p.texture_loads, (unsigned long long)p.texture_kb,
+-                 (unsigned long long)p.shared_memory_kb);
++                 (unsigned long long)p.shared_memory_kb, (unsigned long long)p.texture_load_us,
++                 (unsigned long long)p.upload_us, (unsigned long long)p.gpu_thread_idle_us,
++                 (unsigned long long)p.cpu_invalidations, (unsigned long long)p.cpu_invalidated_kb,
++                 (unsigned long long)p.cpu_invalidation_max_kb, (unsigned long long)p.watches_fired,
++                 (unsigned long long)p.gpu_written_kb);
+   }
+ 
+   std::FILE* file_ = nullptr;
+diff --git a/include/rex/graphics/perf_counters.h b/include/rex/graphics/perf_counters.h
+new file mode 100644
+index 0000000..e01e4b2
+--- /dev/null
++++ b/include/rex/graphics/perf_counters.h
+@@ -0,0 +1,66 @@
++/**
++ * @file        graphics/perf_counters.h
++ * @brief       Per-frame counters of the per-frame performance log (graphics/d3d12/perf_frames.h).
++ *
++ * Kept apart from the recorder so the backend-neutral code (shared memory, the command processor)
++ * can count without the Direct3D headers. Adding to a counter is one relaxed atomic add.
++ */
++#pragma once
++
++#include <atomic>
++#include <chrono>
++#include <cstdint>
++
++namespace rex::graphics::perf {
++
++// Totals since the last frame closed; any thread may add.
++struct FrameCounters {
++  std::atomic<uint64_t> draws{0};
++  std::atomic<uint64_t> draws_skipped{0};  // dropped: the pipeline was still being built
++  std::atomic<uint64_t> pipelines{0};      // D3D12 pipeline states created
++  std::atomic<uint64_t> shaders{0};        // shader translations
++  std::atomic<uint64_t> texture_loads{0};
++  std::atomic<uint64_t> texture_kb{0};     // guest bytes of those textures
++  std::atomic<uint64_t> shared_memory_kb{0};  // guest memory uploaded to the GPU
++  std::atomic<uint64_t> fence_wait_us{0};  // CPU time blocked waiting for the GPU
++  // What the time went on, on the GPU command thread.
++  std::atomic<uint64_t> texture_load_us{0};  // loading (decoding, copying) those textures
++  std::atomic<uint64_t> upload_us{0};        // copying guest memory for those uploads
++  std::atomic<uint64_t> gpu_thread_idle_us{0};  // waiting for the game to send commands
++  // Why textures and uploads happen again: guest memory the GPU holds a copy of was written.
++  std::atomic<uint64_t> cpu_invalidations{0};    // CPU-side invalidations (write faults, protection changes, file reads)
++  std::atomic<uint64_t> cpu_invalidated_kb{0};   // their ranges together
++  std::atomic<uint64_t> cpu_invalidation_max_kb{0};  // the largest single one
++  std::atomic<uint64_t> watches_fired{0};        // watched ranges (textures, buffers) those took with them
++  std::atomic<uint64_t> gpu_written_kb{0};       // guest memory written by the GPU (resolves, memexport)
++};
++
++inline FrameCounters& Counters() {
++  static FrameCounters counters;
++  return counters;
++}
++
++inline int64_t SteadyUs() {
++  return std::chrono::duration_cast<std::chrono::microseconds>(
++             std::chrono::steady_clock::now().time_since_epoch())
++      .count();
++}
++
++inline void StoreMax(std::atomic<uint64_t>& counter, uint64_t value) {
++  uint64_t seen = counter.load(std::memory_order_relaxed);
++  while (value > seen && !counter.compare_exchange_weak(seen, value, std::memory_order_relaxed)) {
++  }
++}
++
++// Adds the time a scope took to a counter.
++class ScopedUs {
++ public:
++  explicit ScopedUs(std::atomic<uint64_t>& counter) : counter_(counter), start_(SteadyUs()) {}
++  ~ScopedUs() { counter_.fetch_add(uint64_t(SteadyUs() - start_), std::memory_order_relaxed); }
++
++ private:
++  std::atomic<uint64_t>& counter_;
++  int64_t start_;
++};
++
++}  // namespace rex::graphics::perf
+diff --git a/src/graphics/command_processor.cpp b/src/graphics/command_processor.cpp
+index 284e9d4..28c36cd 100644
+--- a/src/graphics/command_processor.cpp
++++ b/src/graphics/command_processor.cpp
+@@ -24,6 +24,7 @@
+ #include <rex/graphics/command_processor.h>
+ #include <rex/graphics/flags.h>
+ #include <rex/graphics/graphics_system.h>
++#include <rex/graphics/perf_counters.h>
+ #include <rex/graphics/pipeline/texture/info.h>
+ #include <rex/graphics/sampler_info.h>
+ #include <rex/graphics/xenos.h>
+@@ -264,6 +265,7 @@ void CommandProcessor::WorkerThreadMain() {
+       // We've run out of commands to execute.
+       // We spin here waiting for new ones, as the overhead of waiting on our
+       // event is too high.
++      perf::ScopedUs idle_time(perf::Counters().gpu_thread_idle_us);
+       PrepareForWait();
+ #if REX_PLATFORM_ANDROID
+       const int32_t spin_us = REXCVAR_GET(gpu_worker_spin_us);
+diff --git a/src/graphics/d3d12/shared_memory.cpp b/src/graphics/d3d12/shared_memory.cpp
+index 98f7521..5a1e8f9 100644
+--- a/src/graphics/d3d12/shared_memory.cpp
++++ b/src/graphics/d3d12/shared_memory.cpp
+@@ -324,9 +324,12 @@ bool D3D12SharedMemory::UploadRanges(
+         return false;
+       }
+       MakeRangeValid(upload_range_start << page_size_log2(), uint32_t(upload_buffer_size), false);
+-      std::memcpy(upload_buffer_mapping,
+-                  memory().TranslatePhysical(upload_range_start << page_size_log2()),
+-                  upload_buffer_size);
++      {
++        perf::ScopedUs upload_time(perf::Counters().upload_us);
++        std::memcpy(upload_buffer_mapping,
++                    memory().TranslatePhysical(upload_range_start << page_size_log2()),
++                    upload_buffer_size);
++      }
+       perf::Counters().shared_memory_kb.fetch_add(uint64_t(upload_buffer_size >> 10),
+                                                   std::memory_order_relaxed);
+       command_list.D3DCopyBufferRegion(buffer_, upload_range_start << page_size_log2(),
+diff --git a/src/graphics/d3d12/texture_cache.cpp b/src/graphics/d3d12/texture_cache.cpp
+index 940c32c..c8c842f 100644
+--- a/src/graphics/d3d12/texture_cache.cpp
++++ b/src/graphics/d3d12/texture_cache.cpp
+@@ -1849,6 +1849,7 @@ void D3D12TextureCache::MaybeUpdateReplacement(D3D12Texture& texture) {
+ 
+ bool D3D12TextureCache::LoadTextureDataFromResidentMemoryImpl(Texture& texture, bool load_base,
+                                                               bool load_mips) {
++  perf::ScopedUs load_time(perf::Counters().texture_load_us);
+   D3D12Texture& d3d12_texture = static_cast<D3D12Texture&>(texture);
+   TextureKey texture_key = d3d12_texture.key();
+ 
+diff --git a/src/graphics/shared_memory.cpp b/src/graphics/shared_memory.cpp
+index 526f3aa..737150c 100644
+--- a/src/graphics/shared_memory.cpp
++++ b/src/graphics/shared_memory.cpp
+@@ -16,6 +16,7 @@
+ #include <rex/assert.h>
+ #include <rex/bit.h>
+ #include <rex/dbg.h>
++#include <rex/graphics/perf_counters.h>
+ #include <rex/graphics/shared_memory.h>
+ #include <rex/math.h>
+ #include <rex/memory.h>
+@@ -249,6 +250,9 @@ void SharedMemory::FireWatches(uint32_t page_first, uint32_t page_last, bool inv
+         range->callback(global_lock, range->callback_context, range->callback_data,
+                         range->callback_argument, invalidated_by_gpu);
+         UnlinkWatchRange(range);
++        if (!invalidated_by_gpu) {
++          perf::Counters().watches_fired.fetch_add(1, std::memory_order_relaxed);
++        }
+       }
+     }
+   }
+@@ -259,6 +263,7 @@ void SharedMemory::RangeWrittenByGpu(uint32_t start, uint32_t length) {
+     return;
+   }
+   length = std::min(length, kBufferSize - start);
++  perf::Counters().gpu_written_kb.fetch_add(length >> 10, std::memory_order_relaxed);
+   uint32_t end = start + length - 1;
+   uint32_t page_first = start >> page_size_log2_;
+   uint32_t page_last = end >> page_size_log2_;
+@@ -525,6 +530,12 @@ std::pair<uint32_t, uint32_t> SharedMemory::MemoryInvalidationCallback(
+   }
+   length = std::min(length, kBufferSize - physical_address_start);
+   uint32_t physical_address_last = physical_address_start + (length - 1);
++  {
++    perf::FrameCounters& counters = perf::Counters();
++    counters.cpu_invalidations.fetch_add(1, std::memory_order_relaxed);
++    counters.cpu_invalidated_kb.fetch_add(length >> 10, std::memory_order_relaxed);
++    perf::StoreMax(counters.cpu_invalidation_max_kb, length >> 10);
++  }
+ 
+   uint32_t page_first = physical_address_start >> page_size_log2_;
+   uint32_t page_last = physical_address_last >> page_size_log2_;
