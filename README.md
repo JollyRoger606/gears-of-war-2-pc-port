@@ -123,7 +123,7 @@ Everything here can be changed in game from Options > PC Options (or F10, or Bac
 - `gow2_fps_cap` — frame rate limit while unlocked (0 = no limit).
 - `gow2_audio_volume` — master volume in percent.
 - `gow2_black_shading_fix` — correct character lighting.
-- `gow2_texture_streaming_fix` — bigger texture pool, less pop-in.
+- `gow2_texture_streaming_fix` — bigger texture pool, less pop-in, but stutter in busy scenes (off by default).
 - `gow2_aniso16` — 16x anisotropic filtering.
 - `gow2_ao_upscaling_fix` — ambient occlusion without artifacts when scaled.
 - `gow2_dof_upscaling_fix` — depth of field without artifacts when scaled.

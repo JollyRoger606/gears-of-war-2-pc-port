@@ -119,7 +119,7 @@ Todo esto se puede cambiar en el juego desde Opciones > Opciones de PC (o F10, o
 - `gow2_fps_cap` — límite de FPS con el juego desbloqueado (0 = sin límite).
 - `gow2_audio_volume` — volumen general en por ciento.
 - `gow2_black_shading_fix` — iluminación correcta de los personajes.
-- `gow2_texture_streaming_fix` — reserva de texturas más grande, menos apariciones repentinas.
+- `gow2_texture_streaming_fix` — reserva de texturas más grande, menos apariciones repentinas, pero con tirones en escenas cargadas (desactivado por defecto).
 - `gow2_aniso16` — filtrado anisotrópico 16x.
 - `gow2_ao_upscaling_fix` — oclusión ambiental sin artefactos al escalar.
 - `gow2_dof_upscaling_fix` — profundidad de campo sin artefactos al escalar.

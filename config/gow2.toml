@@ -61,7 +61,7 @@ gow2_fps_cap = 144
 
 # ---------- Community game patches (xenia-canary/game-patches, authors illusion and boma) ----------
 gow2_black_shading_fix = true      # correct character lighting (turns off MSAA resolve artifacts)
-gow2_texture_streaming_fix = true  # bigger texture pool, less pop-in
+gow2_texture_streaming_fix = false  # true = bigger texture pool, less pop-in, but stutter (the game keeps defragmenting the pool)
 gow2_aniso16 = true                # 16x anisotropic filtering in the game's own sampler setup
 gow2_ao_upscaling_fix = true       # ambient occlusion without checkerboard/ghosting when scaled
 gow2_dof_upscaling_fix = true      # depth of field without blur artifacts when scaled

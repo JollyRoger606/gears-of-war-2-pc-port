@@ -13,9 +13,12 @@
 REXCVAR_DEFINE_BOOL(gow2_black_shading_fix, true, "GameFixes",
                     "Black Shading Fix: effectively turns off MSAA (GUseTilingMode=FALSE), "
                     "solving the dynamic lighting artifacts caused by MSAA resolve imperfections.");
-REXCVAR_DEFINE_BOOL(gow2_texture_streaming_fix, true, "GameFixes",
+// Off by default: with the memory stats hidden the game never backs off, its pool allocations fail,
+// and each failure defragments the pool (~100 MB of textures moved and reloaded, a 200 ms frame).
+REXCVAR_DEFINE_BOOL(gow2_texture_streaming_fix, false, "GameFixes",
                     "Texture Streaming Fix: PoolSize=196 and RHIGetTextureMemoryStats=FALSE "
-                    "(locks FudgeFactor=1.0), minimizing texture pop-in in heavy scenes.");
+                    "(locks FudgeFactor=1.0), minimizing texture pop-in in heavy scenes. "
+                    "Stutters: the game defragments its full texture pool again and again.");
 REXCVAR_DEFINE_BOOL(gow2_aniso16, true, "GameFixes",
                     "16x Anisotropic Filtering.");
 REXCVAR_DEFINE_BOOL(gow2_unlock_fps, false, "GameFixes",

@@ -34,7 +34,7 @@ name its host threads). Which thread it is, and whether it ever waits on the GPU
 |---|---|
 | Shader and pipeline compile on first use | Persistent storage exists (`store_shaders`, shader and pipeline description files) and loads in about 80 ms at boot. The stored set grew from 52 to 833 shaders and from 43 to 909 pipelines while I visited six chapters, so each new area adds hundreds. |
 | What a missing pipeline does | `async_shader_compilation` is on: the draw is **skipped** until its pipeline is built on a worker thread (`command_processor.cpp`, "return true"). That shows as objects or effects missing for a few frames, not as a long frame. Frame-time logs cannot see it. |
-| Texture cache and streaming | Limits 1024 MB soft, 2048 MB hard; `gow2_texture_streaming_fix` on. Upload hitches not measured. |
+| Texture cache and streaming | Limits 1024 MB soft, 2048 MB hard; `gow2_texture_streaming_fix` off since 2026-12-04: on, the game defragmented its texture pool on every failed allocation (200 ms frames, 7-8 per 75 s against 0-1 off). |
 | Memexport and resolve readback | The D3D12 build defaults both CPU readbacks off, so no forced GPU/CPU sync from them. |
 | Occlusion queries, memory page state refresh | On (defaults). Cost not measured. |
 | Audio | `audio_maxqframes = 8`; its help text says lower values can stutter. Not measured. |

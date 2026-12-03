@@ -355,8 +355,8 @@ void AddGraphicsPatches(std::vector<Setting>& out) {
       .platforms = kAllPlatforms,
       .label_en = "Bigger texture pool",
       .label_es = "Más memoria de texturas del juego",
-      .help_en = "Community patch: less texture pop-in.",
-      .help_es = "Parche de la comunidad: menos texturas que aparecen tarde."});
+      .help_en = "Community patch: less texture pop-in, but stutter in busy scenes.",
+      .help_es = "Parche de la comunidad: menos texturas que aparecen tarde, pero con tirones en escenas cargadas."});
   out.push_back(Setting{
       .id = "gow2_aniso16",
       .tab = Tab::kGraphics,
