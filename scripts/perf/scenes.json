@@ -64,6 +64,14 @@
       "chapter": 27, "load_seconds": 45, "duration": 60,
       "steps": [{"at": 3, "pad": "LY=1"}, {"at": 30, "pad": "LY=1 RX=0.4"}, {"at": 55, "pad": ""}]
     },
+    "sinkhole_load": {
+      "note": "Chapter 27 from the travel on: the load and the first half minute after it, when the textures stream in. Shows whole-set texture reloads (frames that upload 60 MB or more).",
+      "chapter": 27, "load_seconds": 0, "duration": 80, "steps": [{"at": 50, "pad": "LY=1"}, {"at": 75, "pad": ""}]
+    },
+    "saved_checkpoint": {
+      "note": "The checkpoint saved in the user data folder of the run (-Set user_data_root=<a copy of the player's>), from the travel on: for a spot a player reports. Nobody touches anything.",
+      "chapter": 1, "travel": "geargame_p?loadcheckpoint=1", "load_seconds": 0, "duration": 100, "steps": [{"at": 30, "pad": "LY=1"}, {"at": 38, "pad": "LY=1 RX=0.6"}, {"at": 46, "pad": "RX=-0.8"}, {"at": 52, "pad": "LY=1 LX=0.5"}, {"at": 62, "pad": "RX=0.8"}, {"at": 68, "pad": "LY=1"}, {"at": 80, "pad": "LY=-1 RX=0.5"}, {"at": 92, "pad": ""}]
+    },
     "chapter_load": {
       "note": "Nothing measured after the load: travel only, and the whole load is the measured part (load_seconds is 0). Shows the cost of loading and of first-time shaders.",
       "chapter": 6, "load_seconds": 0, "duration": 45, "steps": []

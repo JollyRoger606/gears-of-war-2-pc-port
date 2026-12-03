@@ -238,7 +238,10 @@ foreach ($name in $Scene) {
             Move-GameWindow
             Wait-For-Log 'DEVCMD on:' 240
             Move-GameWindow  # the window can be recreated while the game starts
-            [IO.File]::AppendAllText($script:cmdFile, "servertravel geargame_p?loadcheckpoint=0?chapter=$([int]$def.chapter - 1)`n")
+            # A scene may name its own travel (for example "geargame_p?loadcheckpoint=1": the saved checkpoint of the
+            # user data folder the run is given with -Set user_data_root=...).
+            $travel = if ($def.travel) { $def.travel } else { "geargame_p?loadcheckpoint=0?chapter=$([int]$def.chapter - 1)" }
+            [IO.File]::AppendAllText($script:cmdFile, "servertravel $travel`n")
             $from = Wall-Ms
             if ($def.load_seconds -gt 0) {
                 Start-Sleep -Seconds $def.load_seconds

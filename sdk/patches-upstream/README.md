@@ -47,3 +47,17 @@ with an empty library and the stored 5961 pipelines answered throughout and show
 title (the compile itself took 2.5 s by then, the driver's own cache being warm, so the long case was
 not seen again). The library is large: 709 MB for 5961 pipelines, 1.3 GB on the player's disk after a
 play session at two resolution scales.
+
+## Local fix under trial
+
+`local-physical-protect-keeps-watches.patch` is ours, not upstream's, and only in the trial DLLs until it has been played.
+Gears of War 2 re-protects its whole 196 MB texture pool (`XPhysicalProtect` to read-write, work, back to write-combined) around
+pool operations, and `PhysicalHeap::Protect` answered every protection that grants write access by invalidating the whole range:
+about 660 textures loaded again (155 MB decoded, 110 MB uploaded), a 100-250 ms frame, dozens of times a minute in play
+(found with the per-frame log of a play session on 2026-12-03; a diagnostic build logged `CPU write 12F20000-1F31FFFF (196.0 MB) fired 662 watches`).
+The patch keeps the watches instead: the protection goes through and the write-watched host pages are made read-only again,
+so a real write still invalidates what it touches. One scripted pair on the reporting player's checkpoint with a walking route
+(`scripts\perf-run.ps1 -Scene saved_checkpoint`): frames uploading 60 MB or more 53 -> 2, 1% low 18 -> 51 fps, p99.9 177 -> 23 ms.
+A second pair showed 6 -> 3 and 39 -> 45 fps: how often the game does these pool operations varies from run to run. Pictures of
+both looked right in 16 screenshots each. Open: a window between the protection and the re-watch in which a write by another
+thread goes unnoticed.
