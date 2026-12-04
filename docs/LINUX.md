@@ -34,8 +34,7 @@ docker run --rm -v "$PWD:/src" gow2-linux-build bash /src/linux/build.sh
 bash scripts/package-linux.sh
 ```
 
-`generated/` (the recompiled sources, from `rexglue codegen` as for the Windows build) has to be in the
-repo. `linux/build.sh` clones the SDK at the pinned commit, applies `sdk/patches`, builds and installs
+`game/default.xex` from your own copy has to be in the repo: the build recompiles it with the Linux `rexglue`, as `scripts/build.ps1` does on Windows. `linux/build.sh` clones the SDK at the pinned commit, applies `sdk/patches`, builds and installs
 it into `out/sdk-linux`, then builds the game into `out/linux`. The tarball is
 `out/gow2-linux-x64-<version>.tar.gz`.
 

@@ -1,0 +1,100 @@
+From fa0ab634f58cdece5f8a7892961306b0474a55bc Mon Sep 17 00:00:00 2001
+From: wip <wip@example.com>
+Date: Thu, 3 Dec 2026 23:30:00 +0200
+Subject: [PATCH 06/11] 0030 physical protect keeps watches
+
+---
+ include/rex/system/xmemory.h |  5 ++++
+ src/system/xmemory.cpp       | 55 +++++++++++++++++++++++++++++++-----
+ 2 files changed, 53 insertions(+), 7 deletions(-)
+
+diff --git a/include/rex/system/xmemory.h b/include/rex/system/xmemory.h
+index 0c39a42..376e0d9 100644
+--- a/include/rex/system/xmemory.h
++++ b/include/rex/system/xmemory.h
+@@ -325,6 +325,11 @@ class PhysicalHeap : public BaseHeap {
+  protected:
+   bool IsHostPageWriteWatched(uint32_t host_page_number) const override;
+ 
++  // Makes the write-watched host pages of the range read-only again, after a
++  // guest protection change gave them write access back. Global critical region
++  // held by the caller.
++  void RewatchRange(uint32_t address, uint32_t size);
++
+   // Allocation on these heaps delegates to parent_heap_, whose own reconcile
+   // pass takes the global critical region. Acquire whenever this heap or its
+   // parent will need it, so the ordering holds even for a heap whose own guest
+diff --git a/src/system/xmemory.cpp b/src/system/xmemory.cpp
+index f4adbe8..a8fca12 100644
+--- a/src/system/xmemory.cpp
++++ b/src/system/xmemory.cpp
+@@ -2083,18 +2083,59 @@ bool PhysicalHeap::Protect(uint32_t address, uint32_t size, uint32_t protect,
+                            uint32_t* old_protect) {
+   auto global_lock = global_critical_region_.Acquire();
+ 
+-  // Only invalidate if making writable again, for simplicity - not when simply
+-  // marking some range as immutable, for instance.
+-  if (protect & memory::kMemoryProtectWrite) {
+-    TriggerCallbacks(std::move(global_lock), address, size, true, true, false);
+-  }
+-
++  // Making a range writable hands write access back to host pages that are
++  // write-watched (read-only on the host) for GPU invalidation. That used to be
++  // answered by invalidating the whole range, which is correct but costs every
++  // GPU resource in it: Gears of War 2 re-protects its whole 196 MB texture pool
++  // as read-write over and over in play, and each time some 660 textures were
++  // loaded again (155 MB decoded, 110 MB uploaded, a 100-250 ms frame). The
++  // protection changes nothing in the data, so the watches are kept instead: the
++  // watched pages are made read-only on the host again below, and a real write
++  // still invalidates what it touches.
+   if (!parent_heap_->Protect(GetPhysicalAddress(address), size, protect, old_protect)) {
+     REXSYS_ERROR("PhysicalHeap::Protect failed due to parent heap failure");
+     return false;
+   }
+ 
+-  return BaseHeap::Protect(address, size, protect);
++  if (!BaseHeap::Protect(address, size, protect)) {
++    return false;
++  }
++
++  if (protect & memory::kMemoryProtectWrite) {
++    RewatchRange(address, size);
++  }
++  return true;
++}
++
++void PhysicalHeap::RewatchRange(uint32_t address, uint32_t size) {
++  // The caller holds the global critical region (it guards the watch flags).
++  if (address < heap_base_ || address - heap_base_ >= heap_size_ || size == 0) {
++    return;
++  }
++  const uint32_t heap_relative_address = address - heap_base_;
++  size = std::min(size, heap_size_ - heap_relative_address);
++  const uint32_t system_page_first =
++      (heap_relative_address + host_address_offset()) / system_page_size_;
++  const uint32_t system_page_last =
++      std::min((heap_relative_address + size - 1 + host_address_offset()) / system_page_size_,
++               system_page_count_ - 1);
++  uint8_t* protect_base = membase_ + heap_base_;
++  uint32_t run_first = UINT32_MAX;
++  for (uint32_t i = system_page_first; i <= system_page_last + 1; ++i) {
++    const bool watched =
++        i <= system_page_last &&
++        (system_page_flags_[i >> 6].notify_on_invalidation & (uint64_t(1) << (i & 63))) != 0;
++    if (watched) {
++      if (run_first == UINT32_MAX) {
++        run_first = i;
++      }
++    } else if (run_first != UINT32_MAX) {
++      rex::memory::Protect(protect_base + run_first * system_page_size_,
++                           (i - run_first) * system_page_size_,
++                           rex::memory::PageAccess::kReadOnly);
++      run_first = UINT32_MAX;
++    }
++  }
+ }
+ 
+ void PhysicalHeap::EnableAccessCallbacks(uint32_t physical_address, uint32_t length,
+-- 
+2.55.0.windows.5
+

@@ -69,6 +69,7 @@ set(GOW2_SOURCES
     src/gow2_widescreen.cpp
     src/gow2_toast.cpp
     src/gow2_perf_hud.cpp
+    src/gow2_stall_sampler.cpp
     src/gow2_atlas_image.cpp
     src/gow2_prompt_swap.cpp
 )
@@ -297,4 +298,6 @@ foreach(_property LINK_LIBRARIES INCLUDE_DIRECTORIES COMPILE_OPTIONS COMPILE_DEF
     endif()
 endforeach()
 target_compile_definitions(gow2_upstream PRIVATE GOW2_UPSTREAM_TRIAL=1)
+# A linker map names the "exe+0x..." host functions that gow2_stall_sampler_ms reports.
+target_link_options(gow2_upstream PRIVATE "LINKER:/MAP:$<TARGET_FILE_DIR:gow2_upstream>/gow2_upstream.map")
 add_dependencies(gow2_upstream gow2_codegen)

@@ -2,7 +2,7 @@
 # Builds the Linux x64 port inside the image from linux/Dockerfile (nothing is installed on the host):
 #   docker build -t gow2-linux-build linux
 #   docker run --rm -v "$PWD:/src" gow2-linux-build bash /src/linux/build.sh
-# Needs generated/ (the recompiled sources, as for the Windows build) in the repo. The result is
+# Needs your own game/default.xex in the repo (the build recompiles it, as on Windows). The result is
 # out/linux/ (gow2, librexruntime.so, librexgpu-xenos.so, gow2.toml, assets); scripts/package-linux.sh
 # turns it into the tarball.
 set -euo pipefail
@@ -15,7 +15,7 @@ SDK_INSTALL=${SDK_INSTALL:-$SRC/out/sdk-linux}
 OUT=${OUT:-$SRC/out/linux}
 JOBS=${JOBS:-$(nproc)}
 
-[ -d "$SRC/generated/default" ] || { echo "no generated/default in $SRC: run rexglue codegen first"; exit 1; }
+[ -f "$SRC/game/default.xex" ] || { echo "no game/default.xex in $SRC: the build recompiles your own copy"; exit 1; }
 
 if [ ! -f "$SDK/.gow2-patched" ]; then
   echo "== SDK $SDK_COMMIT + sdk/patches"
@@ -39,6 +39,11 @@ fi
 
 echo "== game build"
 cd "$SRC"
+# generated/ is not in the repository: the Linux rexglue recompiles game/default.xex into it first.
+if [ ! -f generated/rexglue.cmake ]; then
+  mkdir -p out/logs
+  "$SDK_INSTALL/bin/rexglue" --log-file out/logs/codegen.log codegen gow2_manifest.toml
+fi
 cmake -S . -B "$OUT" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$SDK_INSTALL" \
   -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
 # The codegen patcher can rewrite generated/ during the first build; a second pass sees the patched tree.
